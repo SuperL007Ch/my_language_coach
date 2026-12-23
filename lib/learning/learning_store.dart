@@ -11,11 +11,18 @@ class LearningStore extends ChangeNotifier {
   static final shared = LearningStore();
   final LearningPersistence _persistence;
   String? _accountKey;
+  String? get account => _accountKey?.substring('account:'.length);
+  int revision = 0;
+  bool ready = false;
+
   Map<String, dynamic> _data = {};
   Map<String, dynamic> get data => _data;
 
   Future<void> openFor(String? account) async {
     final key = account == null || account.isEmpty ? null : 'account:$account';
+    final version = ++revision;
+    ready = false;
+    notifyListeners();
     _accountKey = key;
     _data = {
       'corrections': <dynamic>[],
@@ -30,12 +37,9 @@ class LearningStore extends ChangeNotifier {
     };
     if (key != null) {
       final raw = await _persistence.read(key);
+      if (version != revision) return;
       if (raw != null) {
-        try {
-          _data = jsonDecode(raw) as Map<String, dynamic>;
-        } catch (_) {
-          _data = {};
-        }
+        _data = jsonDecode(raw) as Map<String, dynamic>;
       }
       _data.putIfAbsent('corrections', () => <dynamic>[]);
       _data.putIfAbsent('topics', () => <dynamic>[]);
@@ -50,20 +54,29 @@ class LearningStore extends ChangeNotifier {
         },
       );
     }
+    ready = true;
     notifyListeners();
   }
 
   Future<void> save() async {
     final key = _accountKey;
-    if (key != null) await _persistence.write(key, jsonEncode(_data));
+    if (!ready || key == null) throw StateError('History is unavailable.');
+    try {
+      await _persistence.write(key, jsonEncode(_data));
+    } catch (_) {
+      if (_accountKey == key) {
+        ready = false;
+        notifyListeners();
+      }
+      rethrow;
+    }
     notifyListeners();
   }
 
   Future<void> delete() async {
     final key = _accountKey;
     if (key != null) await _persistence.remove(key);
-    _data = {};
-    notifyListeners();
+    await openFor(account);
   }
 
   List<Map<String, dynamic>> get corrections => _rows('corrections');
@@ -110,6 +123,43 @@ class LearningStore extends ChangeNotifier {
       }
     }
     await save();
+  }
+
+  // Persist the session and its first-attempt statistics in one IndexedDB write.
+  Future<void> savePractice(
+    Map<String, dynamic>? session, {
+    Map<String, dynamic>? attempt,
+    bool replace = false,
+  }) async {
+    final owner = data;
+    final old = owner['session'];
+    final previous = owner['attempts'];
+    if (attempt != null) {
+      final rows = attempts;
+      final index = rows.indexWhere((r) => r['id'] == attempt['id']);
+      if (index < 0) {
+        if (attempt['correct'] != null) rows.add(attempt);
+      } else if (replace) {
+        if (attempt['correct'] == null) {
+          rows.removeAt(index);
+        } else {
+          rows[index] = {
+            ...attempt,
+            'date': rows[index]['date'],
+            'assisted': rows[index]['assisted'],
+          };
+        }
+      }
+      owner['attempts'] = rows;
+    }
+    owner['session'] = session;
+    try {
+      await save();
+    } catch (_) {
+      owner['session'] = old;
+      owner['attempts'] = previous;
+      rethrow;
+    }
   }
 
   Future<void> addAttempt(

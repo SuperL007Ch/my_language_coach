@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Save browser history · German Learning Coach</title>
+<style>body{font:18px/1.5 system-ui;max-width:38em;margin:10vh auto;padding:20px;color:#183a36}button{background:#08675e;color:white;font:inherit;border:0;border-radius:20px;padding:8px 18px}</style>
+<h1>Back up this browser’s learning history</h1>
+<p>Keep the local backend running. This tool reads the old browser database for the connected account. It does not modify your records.</p>
+<button id="save">Download private backup</button><p role="status" id="status"></p>
+<script>
+document.querySelector('#save').onclick = async () => {
+  const status=document.querySelector('#status');
+  try {
+    const response=await fetch('http://127.0.0.1:1455/auth/status',{headers:{'x-local-coach':'1'}});
+    const {connected,accountId:account}=await response.json();
+    if(!connected || !account) throw Error();
+    const raw=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('german-learning-coach');
+      req.onupgradeneeded=()=>req.transaction.abort();
+      req.onerror=()=>req.error.name==='AbortError'?resolve(null):reject(req.error);
+      req.onsuccess=()=>{
+        const db=req.result;
+        if(!db.objectStoreNames.contains('accounts')) {db.close();resolve(null);return;}
+        const r=db.transaction('accounts').objectStore('accounts').get('account:'+account);
+        r.onsuccess=()=>resolve(r.result);
+        r.onerror=()=>reject(r.error);
+        db.close();
+      };
+    });
+    if(!raw) {status.textContent='No matching records in this profile. Try your original Chrome profile.';return;}
+    const data=JSON.parse(raw);
+    const link=document.createElement('a');
+    link.href=URL.createObjectURL(new Blob([JSON.stringify({account,data})],{type:'application/json'}));
+    link.download='coach-browser-'+Date.now()+'.json';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    status.textContent='Check Downloads for your backup. Texts: '+data.corrections.length+', exercises: '+data.attempts.length+'. Use Settings → Import backup after updating.';
+  } catch {status.textContent='Unable to read the old records. Check the local backend and sign-in. Keep this browser open.';}
+};
+</script></html>

@@ -6,6 +6,12 @@ import 'package:web/web.dart' as web;
 
 import 'correction_model.dart';
 
+@JS('streamGerman')
+external JSPromise<JSString> _stream(JSString text, JSFunction callback);
+
+@JS('coachDb.manage')
+external JSPromise<JSString> _manage(JSString account, JSString action);
+
 class ChatGptAccountStatus {
   const ChatGptAccountStatus({
     required this.connected,
@@ -36,8 +42,11 @@ class LocalChatGptService {
   String? selectedModel;
 
   String get currentUrl => web.window.location.href;
-  void clearUrlQuery() =>
-      web.window.history.replaceState(null, '', web.window.location.pathname);
+  void clearUrlQuery() => web.window.history.replaceState(
+    web.window.history.state,
+    '',
+    web.window.location.pathname,
+  );
   void openUsageSettings() =>
       web.window.open('https://chatgpt.com/settings/usage', '_blank');
 
@@ -65,10 +74,41 @@ class LocalChatGptService {
     await _request('POST', '/auth/welcome-dismiss', body: const {});
   }
 
-  Future<CorrectionResult> correct(String text) async =>
-      CorrectionResult.fromJson(
-        await _request('POST', '/correction', body: {'text': text}),
+  Future<String> history(String account, String action) async =>
+      (await _manage(account.toJS, action.toJS).toDart).toDart;
+
+  Future<CorrectionResult> correct(
+    String text, {
+    required void Function(String corrected, String? improved) onPreview,
+  }) async {
+    void receive(JSString raw) {
+      final item = jsonDecode(raw.toDart) as Map<String, dynamic>;
+      onPreview(
+        item['correctedText'] as String,
+        item['improvedText'] as String?,
       );
+    }
+
+    try {
+      final raw = await _stream(text.toJS, receive.toJS).toDart;
+      final event = jsonDecode(raw.toDart) as Map<String, dynamic>;
+      if (event['error'] is String) {
+        throw CorrectionException(event['error'] as String);
+      }
+      return CorrectionResult.fromJson(event['result']);
+    } on CorrectionException {
+      rethrow;
+    } catch (_) {
+      throw const CorrectionException(
+        'Correction interrupted. Check the backend and retry.',
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> practice(
+    String action,
+    Map<String, dynamic> body,
+  ) => _request('POST', '/api/practice/$action', body: body);
 
   Future<List<Map<String, String>>> models() async {
     final response = await _request('GET', '/models');

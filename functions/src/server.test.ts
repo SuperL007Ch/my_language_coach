@@ -58,3 +58,20 @@ test('stream processor preserves subscription usage-limit errors', async () => {
     (error: unknown) => (error as { code?: string }).code === 'subscription_sharing_usage_limit_exceeded',
   );
 });
+
+test('unchanged versions are restored locally and incomplete responses rejected',async()=>{
+  const {expandCorrection}=await import('./server.js');
+  const row={correctedText:null,improvedText:null,mistakes:[],styleSuggestions:[]};
+  const source='Vielen Dank für Ihre Rückmeldung.';
+  assert.equal(expandCorrection(row,source).improvedText,source);
+  assert.equal(expandCorrection({...row,correctedText:'Guten Tag.'},source).improvedText,'Guten Tag.');
+  assert.throws(()=>expandCorrection({...row,correctedText:undefined},source));
+  assert.throws(()=>expandCorrection({...row,improvedText:''},source));
+});
+
+test('completed stream does not wait for transport close',{timeout:1500},async()=>{
+  const body=new ReadableStream({start(controller){
+    controller.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed"}\n\n'));
+  }});
+  assert.equal(await consumeResponseStream(new Response(body)),'ok');
+});

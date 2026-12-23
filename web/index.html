@@ -46,7 +46,7 @@
 </head>
 <body>
   <script>
-    window.coachDb = (() => {
+    window.legacyCoach = (() => {
       let dbPromise;
       const open = () => dbPromise ??= new Promise((resolve, reject) => {
         const request = indexedDB.open('german-learning-coach', 1);
@@ -61,6 +61,7 @@
       };
     })();
   </script>
+  <script src="coach.js"></script>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

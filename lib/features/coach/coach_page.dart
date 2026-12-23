@@ -23,6 +23,10 @@ class _CoachPageState extends State<CoachPage> {
   bool _correcting = false;
   bool _welcomeVisible = false;
   int? _visibleMs;
+  int? _totalMs;
+  String? _preview;
+  String? _professional;
+  int _run = 0;
   String? _error;
 
   @override
@@ -36,7 +40,7 @@ class _CoachPageState extends State<CoachPage> {
         _ => 'ChatGPT sign-in could not be completed. Please try again.',
       };
     }
-    _service.clearUrlQuery();
+    if (params.containsKey('auth')) _service.clearUrlQuery();
     _loadAccount(preserveError: true);
   }
 
@@ -49,11 +53,21 @@ class _CoachPageState extends State<CoachPage> {
       final account = await _service.status();
       if (mounted) {
         setState(() => _account = account);
-        await LearningStore.shared.openFor(account.accountId);
+        await LearningStore.shared.openFor(
+          account.connected && account.planUsageEnabled
+              ? account.accountId
+              : null,
+        );
         if (account.welcomePending) _showWelcomeOnce();
       }
     } on CorrectionException catch (error) {
       if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error = 'History could not be opened. Saving is paused. Check the backend and reload.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _checkingAccount = false);
     }
@@ -112,41 +126,76 @@ class _CoachPageState extends State<CoachPage> {
   }
 
   Future<void> _correct() async {
-    final started = DateTime.now();
+    final timer = Stopwatch()..start();
+    final run = ++_run;
+    final owner = LearningStore.shared.data;
+    bool active() =>
+        mounted && run == _run && identical(owner, LearningStore.shared.data);
+    var firstScheduled = false;
+    void measureFrame() {
+      if (firstScheduled) return;
+      firstScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (active() && (_preview != null || _result != null)) {
+          setState(() => _visibleMs = timer.elapsedMilliseconds);
+        }
+      });
+    }
+
     FocusScope.of(context).unfocus();
     setState(() {
       _correcting = true;
+      _visibleMs = _totalMs = null;
+      _preview = _professional = null;
       _error = null;
       _result = null;
     });
     try {
-      final result = await _service.correct(_controller.text);
+      final original = _controller.text;
+      final result = await _service.correct(
+        original,
+        onPreview: (corrected, improved) {
+          if (!active()) return;
+          setState(() {
+            _preview = corrected;
+            _professional = improved;
+          });
+          measureFrame();
+        },
+      );
+      if (!active()) return;
+      setState(() {
+        _result = result;
+        _preview = _professional = null;
+        _totalMs = timer.elapsedMilliseconds;
+      });
+      measureFrame();
       final words = RegExp(
         r"[\p{L}]+",
         unicode: true,
-      ).allMatches(_controller.text).length;
+      ).allMatches(original).length;
       final topics = result.mistakes
           .map(
             (m) => {
-              'category': _category(m.category),
-              'answer': _practiceAnswer(m),
-              'explanation': m.explanation,
-              'practice': _practiceSentence(m),
-              'rule': m.grammarRule,
+              'category': m.category.trim().isEmpty
+                  ? 'Other grammar'
+                  : m.category.trim(),
               'isGrammar': true,
             },
           )
           .toList();
-      await LearningStore.shared.addCorrection(
-        words: words,
-        mistakes: result.mistakes.length,
-        topics: topics,
-      );
-      if (mounted) {
-        setState(() {
-          _result = result;
-          _visibleMs = DateTime.now().difference(started).inMilliseconds;
-        });
+      try {
+        await LearningStore.shared.addCorrection(
+          words: words,
+          mistakes: result.mistakes.length,
+          topics: topics,
+        );
+      } catch (_) {
+        if (active()) {
+          setState(
+            () => _error = 'Correction complete, but history was not saved. Reload before continuing.',
+          );
+        }
       }
     } on CorrectionException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -158,7 +207,12 @@ class _CoachPageState extends State<CoachPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _correcting = false);
+      if (mounted) {
+        setState(() {
+          _correcting = false;
+          _preview = _professional = null;
+        });
+      }
     }
   }
 
@@ -166,6 +220,8 @@ class _CoachPageState extends State<CoachPage> {
     setState(() => _authLoading = true);
     try {
       final remoteRevocationConfirmed = await _service.logout();
+      await LearningStore.shared.openFor(null);
+      _controller.clear();
       if (mounted) {
         setState(() {
           _account = const ChatGptAccountStatus(
@@ -240,7 +296,7 @@ class _CoachPageState extends State<CoachPage> {
           if (connected)
             IconButton(
               tooltip: 'Log out of ChatGPT',
-              onPressed: _authLoading ? null : _logout,
+              onPressed: _authLoading || _correcting ? null : _logout,
               icon: const Icon(Icons.logout),
             ),
           const SizedBox(width: 8),
@@ -271,6 +327,7 @@ class _CoachPageState extends State<CoachPage> {
               const SizedBox(height: 20),
               TextField(
                 controller: _controller,
+                readOnly: _correcting,
                 minLines: 6,
                 maxLines: 14,
                 maxLength: 12000,
@@ -300,7 +357,11 @@ class _CoachPageState extends State<CoachPage> {
                   ),
                   const SizedBox(width: 12),
                   FilledButton.icon(
-                    onPressed: !connected || _correcting || _checkingAccount
+                    onPressed:
+                        !connected ||
+                            _correcting ||
+                            _checkingAccount ||
+                            !LearningStore.shared.ready
                         ? null
                         : _correct,
                     icon: _correcting
@@ -318,6 +379,24 @@ class _CoachPageState extends State<CoachPage> {
               if (_error != null) ...[
                 const SizedBox(height: 16),
                 _ErrorBanner(message: _error!),
+              ],
+              if (_preview case final text?) ...[
+                const SizedBox(height: 16),
+                const LinearProgressIndicator(),
+                const Text('Preview · Checking grammar and style…'),
+                _TextResultCard(
+                  title: 'Corrected German',
+                  text: text,
+                  mistakes: const [],
+                  onCopy: () => _copy(text),
+                ),
+                if (_professional case final improved?)
+                  _TextResultCard(
+                    title: 'Professional German',
+                    text: improved,
+                    mistakes: const [],
+                    onCopy: () => _copy(improved),
+                  ),
               ],
               if (_result case final result?) ...[
                 const SizedBox(height: 24),
@@ -343,7 +422,7 @@ class _CoachPageState extends State<CoachPage> {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    'Model: ${result.selectedModel} · First visible correction: ${_visibleMs ?? 0} ms · Total processing: ${_visibleMs ?? 0} ms',
+                    "Model: ${result.selectedModel} · First correction frame: ${_visibleMs ?? '…'} ms · Complete response: ${_totalMs ?? '…'} ms",
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -357,64 +436,6 @@ class _CoachPageState extends State<CoachPage> {
     );
   }
 }
-
-String _category(String raw) {
-  final value = raw.toLowerCase();
-  if (value.contains('article') || value.contains('gender')) {
-    return 'Articles and gender';
-  }
-  for (final c in [
-    'nominativ',
-    'akkusativ',
-    'dativ',
-    'genitiv',
-    'adjective',
-    'preposition',
-    'verb',
-    'tense',
-    'word order',
-    'relative',
-    'capital',
-    'spell',
-    'punct',
-    'vocab',
-  ]) {
-    if (value.contains(c)) {
-      return switch (c) {
-        'adjective' => 'Adjective endings',
-        'preposition' => 'Prepositions',
-        'verb' => 'Verb conjugation',
-        'tense' => 'Tenses',
-        'word order' => 'Word order',
-        'relative' => 'Relative pronouns',
-        'capital' => 'Capitalisation',
-        'spell' => 'Spelling',
-        'punct' => 'Punctuation',
-        'vocab' => 'Vocabulary',
-        _ => c[0].toUpperCase() + c.substring(1),
-      };
-    }
-  }
-  return 'Other grammar';
-}
-
-String _practiceSentence(GrammarMistake m) {
-  final c = _category(m.category);
-  if (c == 'Articles and gender') return 'Ich sehe ___ neue Idee.';
-  if (c == 'Dativ') return 'Wir helfen ___ freundlichen Nachbar.';
-  if (c == 'Akkusativ') return 'Sie bestellt ___ warmen Tee.';
-  if (c == 'Word order') return 'Morgen ___ ich meine Kollegin an.';
-  return 'Gestern ___ wir gemeinsam an dem Projekt.';
-}
-
-String _practiceAnswer(GrammarMistake m) => switch (_category(m.category)) {
-  'Articles and gender' => 'eine',
-  'Dativ' => 'dem',
-  'Akkusativ' => 'einen',
-  'Word order' => 'rufe',
-  'Verb conjugation' => 'arbeiten',
-  _ => m.correction,
-};
 
 class _AccountBanner extends StatelessWidget {
   const _AccountBanner({
