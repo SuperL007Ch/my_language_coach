@@ -6,6 +6,9 @@ import 'package:web/web.dart' as web;
 
 import 'correction_model.dart';
 
+@JS('coachBase')
+external JSString get _coachBase;
+
 @JS('streamGerman')
 external JSPromise<JSString> _stream(JSString text, JSFunction callback);
 
@@ -38,7 +41,11 @@ class ChatGptAccountStatus {
 }
 
 class LocalChatGptService {
-  static const _base = 'http://127.0.0.1:1455';
+  static bool get remote => web.window.location.protocol == 'https:';
+  String get _base => _coachBase.toDart;
+  void reconnect() => web.window.location.replace('/');
+  Future<Map<String, dynamic>> devices(String action, [String? id]) =>
+      _request('POST', '/devices/$action', body: {'id': id});
   String? selectedModel;
 
   String get currentUrl => web.window.location.href;
@@ -152,6 +159,7 @@ class LocalChatGptService {
             ),
           )
           .toDart;
+      if (remote && response.status == 401) reconnect();
       responseText = (await response.text().toDart).toDart;
       bodyFinished = DateTime.now();
     } catch (_) {

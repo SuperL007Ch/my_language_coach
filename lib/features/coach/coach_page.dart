@@ -117,6 +117,10 @@ class _CoachPageState extends State<CoachPage> {
       _error = null;
     });
     try {
+      if (LocalChatGptService.remote) {
+        _service.reconnect();
+        return;
+      }
       await _service.startSignIn();
     } on CorrectionException catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -222,6 +226,10 @@ class _CoachPageState extends State<CoachPage> {
       final remoteRevocationConfirmed = await _service.logout();
       await LearningStore.shared.openFor(null);
       _controller.clear();
+      if (LocalChatGptService.remote) {
+        _service.reconnect();
+        return;
+      }
       if (mounted) {
         setState(() {
           _account = const ChatGptAccountStatus(
@@ -295,7 +303,9 @@ class _CoachPageState extends State<CoachPage> {
           ),
           if (connected)
             IconButton(
-              tooltip: 'Log out of ChatGPT',
+              tooltip: LocalChatGptService.remote
+                  ? 'Disconnect this device'
+                  : 'Log out of ChatGPT',
               onPressed: _authLoading || _correcting ? null : _logout,
               icon: const Icon(Icons.logout),
             ),
@@ -479,7 +489,13 @@ class _AccountBanner extends StatelessWidget {
           if (!checking && !connected)
             FilledButton(
               onPressed: loading ? null : onSignIn,
-              child: Text(loading ? 'Opening…' : 'Continue with ChatGPT'),
+              child: Text(
+                loading
+                    ? 'Opening…'
+                    : LocalChatGptService.remote
+                    ? 'Reconnect device'
+                    : 'Continue with ChatGPT',
+              ),
             ),
         ],
       ),

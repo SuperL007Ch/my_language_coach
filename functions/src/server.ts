@@ -1,3 +1,5 @@
+import {sessions,webHandler} from './devices.js';
+import {fileURLToPath} from 'node:url';
 import {history} from './history.js';
 import {previewer, type Preview} from './preview.js';
 import { generate, evaluate, similar } from './practice.js';
@@ -153,6 +155,7 @@ async function saveCredentials(next: Credential): Promise<void> {
   await writeFile(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
   await chmod(temp, 0o600);
   await rename(temp, credentialsPath);
+  if (!next.accessToken || next.subject!==current?.subject || next.email!==current?.email) sessions.reset();
   current = next;
 }
 
@@ -489,7 +492,13 @@ async function callback(req: IncomingMessage, res: ServerResponse, url: URL): Pr
   }
 }
 
-async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function activeAccount(){
+  const c=await loadCredentials();
+  if(!c.accessToken || !c.refreshToken || !c.clientId || !c.scopes.includes(REQUIRED_SCOPE)) return;
+  return c.subject?createHash('sha256').update(c.subject).digest('hex'):c.email;
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, remote=false): Promise<void> {
   const url = new URL(req.url ?? '/', API_ORIGIN);
   const origin = req.headers.origin;
   if (url.pathname === CALLBACK_PATH && req.method === 'GET') return callback(req, res, url);
@@ -502,6 +511,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (req.headers['x-local-coach'] !== '1') return sendJson(res, 403, { error: 'Missing local application request marker.' });
   try {
+    if (!remote && req.method==='POST' && url.pathname.startsWith('/devices/')) {
+      if(!process.env.COACH_REMOTE_ORIGIN || !process.env.COACH_REMOTE_LOGIN) return sendJson(res,409,{error:'Use the private start script with Tailscale enabled.'});
+      const body=await readJson(req);
+      const account=await activeAccount();
+      if(!account) return sendJson(res,401,{error:'Sign in on the PC first.'});
+      if(url.pathname==='/devices/code') return sendJson(res,200,sessions.issue(account));
+      if(url.pathname==='/devices/revoke' && typeof body.id==='string') sessions.revoke(account,body.id);
+      return sendJson(res,200,{...sessions.list(account),origin:process.env.COACH_REMOTE_ORIGIN});
+    }
     if (req.method === 'GET' && url.pathname === '/auth/status') {
       const credential = await loadCredentials();
       const connected = Boolean(credential.accessToken && credential.refreshToken && credential.clientId && credential.scopes.includes(REQUIRED_SCOPE));
@@ -569,6 +587,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     }
     if (req.method==='POST' && url.pathname==='/history') {
       const body=await readJson(req,16_000_000);
+      if(remote && body.action!=='load' && body.action!=='save') return sendJson(res,403,{error:'Manage backups on the PC.'});
       const c=await loadCredentials();
       const account=c.subject?createHash('sha256').update(c.subject).digest('hex'):c.email;
       if(!account || body.account!==account || !c.accessToken || !c.refreshToken || !c.clientId || !c.scopes.includes(REQUIRED_SCOPE)) {
@@ -628,4 +647,17 @@ export function startServer(): ReturnType<typeof createServer> {
   return server;
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) startServer();
+export function startWeb() {
+  const origin=process.env.COACH_REMOTE_ORIGIN??'';
+  const login=process.env.COACH_REMOTE_LOGIN??'';
+  if(!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/.test(origin) || !login.trim()) throw Error('Expected your Tailscale HTTPS origin and login.');
+  const config={root:fileURLToPath(new URL('../../build/web/',import.meta.url)),origin,login,account:activeAccount,api:route};
+  const hosts=[false,true].map(remote=>createServer(webHandler(config,remote)).listen(remote?5174:5173,'127.0.0.1'));
+  console.log('PC: http://127.0.0.1:5173   Private device (after Serve setup): '+origin);
+  return hosts;
+}
+
+if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
+  if(process.argv.includes('--private')) startWeb();
+  startServer();
+}

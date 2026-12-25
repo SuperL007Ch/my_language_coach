@@ -1,10 +1,29 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../correction/correction_model.dart';
+import 'discussion.dart';
 import 'learning_store.dart';
+import 'subjects.dart';
 
 typedef Json = Map<String, dynamic>;
 typedef PracticeRequest = Future<Json> Function(String action, Json body);
+
+int practiceWords(String text) =>
+    RegExp(r"\p{L}+(?:[-’']\p{L}+)*", unicode: true).allMatches(text).length;
+
+bool hasVocabulary(Json attempt) =>
+    attempt['correct'] is bool && attempt['lemmaIds'] is List;
+
+int vocabularyCount(Iterable<Map<String, dynamic>> attempts) {
+  final ids = <String>{};
+  for (final attempt in attempts) {
+    final words = attempt['lemmaIds'];
+    if (attempt['correct'] is bool && words is List) {
+      ids.addAll(words.whereType<String>().where((id) => id.isNotEmpty));
+    }
+  }
+  return ids.length;
+}
 
 const labels = {
   'correct': 'Correct',
@@ -89,15 +108,21 @@ class _SessionState extends State<_Session> {
   List get items => session?['items'] ?? [];
   Json get item => items[index] as Json;
   String get level => store.data['preferences']?['level'] ?? 'B2';
+  final discussions = <String, List<Json>>{};
+  bool discussing = false;
   Json? feedback;
   String? detail, busy, error;
   VoidCallback? retry;
   bool hinted = false, revealed = false, second = false;
+  // Keep private drafts and feedback only for the lifetime of this account view.
+  final drafts = <String, Json>{};
+  Json? finished;
   bool get free => busy == null;
   @override
   void initState() {
     super.initState();
     version = store.revision;
+    if (session != null) restore();
   }
 
   @override
@@ -144,30 +169,45 @@ class _SessionState extends State<_Session> {
     }
   }
 
-  Future<void> start() => run(
-    'Preparing your personalised exercises…',
-    () async {
-      final topics = store.topics
-          .map((e) => e['category'].toString().trim())
-          .where((e) => e.isNotEmpty)
-          .toSet()
-          .toList();
-      final result = await send('generate', {'level': level, 'topics': topics});
-      if (!current) return;
-      final list = result['exercises'];
-      if (list is! List || list.length != 5) throw const FormatException();
-      final batch = list.map(readItem).toList();
-      if (batch.map((e) => e['id']).toSet().length != 5) {
-        throw const FormatException();
-      }
-      await store.savePractice({
-        'format': 'en-de-v1',
-        'items': batch,
-        'index': 0,
+  Future<void> start() =>
+      run('Preparing your personalised exercises…', () async {
+        final topics = store.topics
+            .map((e) => e['category'].toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList();
+        final request = subjectRequest(store);
+        final result = await send('generate', {
+          'level': level,
+          'topics': topics,
+          ...request,
+        });
+        if (!current) return;
+        final list = result['exercises'];
+        if (list is! List || list.length != 5) throw const FormatException();
+        final batch = list.map(readItem).toList();
+        if (batch.map((e) => e['id']).toSet().length != 5) {
+          throw const FormatException();
+        }
+        final prefs = store.data['preferences'] as Json;
+        final rotation = request['rotation'] as int;
+        prefs['subjectRotation'] = rotation + 1;
+        try {
+          await store.savePractice({
+            'format': 'en-de-v1',
+            'items': batch,
+            'index': 0,
+          });
+        } catch (_) {
+          prefs['subjectRotation'] = rotation;
+          rethrow;
+        }
+        if (current) {
+          finished = null;
+          drafts.clear();
+          clear();
+        }
       });
-      if (current) clear();
-    },
-  );
 
   Future<void> mark([String mode = 'grade', String reason = '']) async {
     if (answer.text.trim().isEmpty) return;
@@ -204,6 +244,9 @@ class _SessionState extends State<_Session> {
               'correct': correct,
               'verdict': verdict,
               'assisted': hinted,
+              'practiceWords': practiceWords(text),
+              if (correct != null && result['lemmaIds'] is List)
+                'lemmaIds': result['lemmaIds'],
               'date': DateTime.now().toIso8601String(),
             },
             replace: mode == 'challenge',
@@ -219,6 +262,32 @@ class _SessionState extends State<_Session> {
       },
     );
   }
+
+  bool get missingVocabulary =>
+      !second &&
+      score(feedback?['verdict']) != null &&
+      store.attempts.any(
+        (row) => row['id'] == item['id'] && !hasVocabulary(row),
+      );
+
+  Future<void> analyseWords() => run('Checking vocabulary…', () async {
+    final id = item['id'];
+    final result = await send('evaluate', {
+      'mode': 'vocabulary',
+      'exercise': item,
+      'answer': answer.text.trim(),
+    });
+    if (!current || item['id'] != id) return;
+    final row = store.attempts.where((e) => e['id'] == id).firstOrNull;
+    if (row == null || row['correct'] is! bool) return;
+    final updated = {...row, 'lemmaIds': result['lemmaIds']};
+    if (!hasVocabulary(updated)) {
+      throw CorrectionException(
+        'No base words identified. Your score is unchanged.',
+      );
+    }
+    await store.savePractice(session, attempt: updated, replace: true);
+  });
 
   Future<void> challenge() async {
     String reason = '';
@@ -251,30 +320,88 @@ class _SessionState extends State<_Session> {
 
   Future<void> similar() => run('Preparing a related exercise…', () async {
     final fresh = readItem(
-      await send('similar', {'exercise': item, 'level': level}),
+      await send('similar', {
+        'exercise': item,
+        'level': level,
+        ...subjectRequest(store, current: item['subject'] as String?),
+      }),
     );
     if (!current) return;
     final list = [...items]..insert(index + 1, fresh);
-    await store.savePractice({
-      'format': 'en-de-v1',
-      'items': list,
-      'index': index + 1,
-    });
-    if (current) clear();
+    await move(index + 1, list);
   });
+
+  Future<void> move(int target, List list) async {
+    final id = item['id'] as String;
+    drafts[id] = {
+      'text': answer.text,
+      'feedback': feedback,
+      'detail': detail,
+      'hinted': hinted,
+      'revealed': revealed,
+      'second': second,
+    };
+    final locked = <String>{
+      ...?session!['locked']?.cast<String>(),
+      if (session!['done'] == true || revealed || second) id,
+    };
+    final hints = <String>{
+      ...?session!['hints']?.cast<String>(),
+      if (hinted) id,
+    };
+    final finish = target == list.length;
+    final position = finish ? index : target;
+    final nextId = list[position]['id'];
+    final state = <String, dynamic>{
+      ...session!,
+      'items': list,
+      'index': position,
+      'locked': locked.toList(),
+      'hints': hints.toList(),
+      'done':
+          locked.contains(nextId) ||
+          store.attempts.any((a) => a['id'] == nextId),
+    };
+    await store.savePractice(finish ? null : state);
+    if (!current) return;
+    if (finish) {
+      finished = state;
+      clear();
+    } else {
+      restore();
+    }
+  }
+
+  void restore() {
+    clear();
+    final draft = drafts[item['id']];
+    answer.text = draft?['text'] ?? '';
+    feedback = draft?['feedback'];
+    detail = draft?['detail'];
+    hinted =
+        draft?['hinted'] ??
+        (session!['hints'] as List?)?.contains(item['id']) ??
+        false;
+    revealed = draft?['revealed'] ?? false;
+    second = draft?['second'] ?? false;
+  }
+
+  Future<void> reopen() => run('Opening…', () async {
+    await store.savePractice(finished!);
+    if (current) {
+      finished = null;
+      restore();
+    }
+  });
+
   Future<void> next() => run('Saving…', () async {
     final finish = index + 1 == items.length;
     final ids = items.map((e) => e['id']).toSet();
     final attempts = store.attempts
         .where((e) => ids.contains(e['id']))
         .toList();
-    await store.savePractice(
-      finish
-          ? null
-          : {'format': 'en-de-v1', 'items': items, 'index': index + 1},
-    );
+    await move(index + 1, items);
     if (!current) return;
-    clear();
     if (finish && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -288,6 +415,16 @@ class _SessionState extends State<_Session> {
 
   @override
   Widget build(BuildContext context) {
+    if (discussing && session != null) {
+      return ExerciseDiscussion(
+        exercise: item,
+        answer: answer.text.trim(),
+        feedback: feedback,
+        turns: discussions.putIfAbsent(item['id'], () => <Json>[]),
+        ask: (body) => send('evaluate', body),
+        close: () => setState(() => discussing = false),
+      );
+    }
     final theme = Theme.of(context);
     final gap = const SizedBox(height: 16);
     final show =
@@ -309,10 +446,12 @@ class _SessionState extends State<_Session> {
                   style: theme.textTheme.headlineSmall,
                 ),
                 gap,
+                SubjectPicker(store, enabled: free),
+                gap,
                 Text(
                   store.topics.isEmpty
-                      ? 'Start with general German for everyday life and work.'
-                      : 'Based on ${store.topics.length} learning topics from your corrections.',
+                      ? 'Start with general German grammar.'
+                      : 'Based on ${store.topics.length} grammar topics from your corrections.',
                 ),
                 gap,
                 Wrap(
@@ -327,6 +466,11 @@ class _SessionState extends State<_Session> {
                   'Starting a session and checking answers use your connected ChatGPT plan. Use fictional details in your answers.',
                 ),
                 gap,
+                if (finished != null)
+                  OutlinedButton(
+                    onPressed: free ? reopen : null,
+                    child: const Text('Reopen last exercise'),
+                  ),
                 FilledButton.icon(
                   onPressed: free ? start : null,
                   icon: const Icon(Icons.play_arrow),
@@ -337,6 +481,24 @@ class _SessionState extends State<_Session> {
                   value: (index + (show ? 1 : 0)) / items.length,
                 ),
                 gap,
+                if (index > 0)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: free
+                          ? () => run('Saving…', () => move(index - 1, items))
+                          : null,
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('Previous exercise'),
+                    ),
+                  ),
+                if (item['subject'] case final String subject)
+                  Text(
+                    subject,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
+                  ),
                 Text(
                   'Exercise ${index + 1} of ${items.length}  ·  ${item["category"]}',
                   style: theme.textTheme.labelLarge,
@@ -418,6 +580,15 @@ class _SessionState extends State<_Session> {
                             Text(feedback!['explanation']),
                             gap,
                             SelectableText(feedback!['suggestion']),
+                            if (missingVocabulary) ...[
+                              const Text(
+                                'Answer saved. Word analysis was unavailable. Retrying uses your ChatGPT plan.',
+                              ),
+                              TextButton(
+                                onPressed: free ? analyseWords : null,
+                                child: const Text('Retry vocabulary'),
+                              ),
+                            ],
                             gap,
                           ],
                           if (feedback?['verdict'] != 'defective') ...[
@@ -430,19 +601,84 @@ class _SessionState extends State<_Session> {
                             Text(item['explanation']),
                           ],
                           if (detail != null) ...[gap, Text(detail!)],
+                          gap,
+                          OutlinedButton.icon(
+                            onPressed: free
+                                ? () => setState(() => discussing = true)
+                                : null,
+                            icon: const Icon(Icons.chat_bubble_outline),
+                            label: const Text('Discuss this exercise'),
+                          ),
                         ],
                       ),
                     ),
                   ),
                   gap,
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                          ),
+                          onPressed: free ? next : null,
+                          child: Text(
+                            last ? 'Finish' : 'Next exercise',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 6,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                          ),
+                          onPressed: free
+                              ? () => setState(() {
+                                  clear();
+                                  second = true;
+                                  hinted = true;
+                                })
+                              : null,
+                          child: const Text(
+                            'Try again · unscored',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 5,
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                          ),
+                          onPressed: free ? similar : null,
+                          child: const Text(
+                            'Similar exercise',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      FilledButton(
-                        onPressed: free ? next : null,
-                        child: Text(last ? 'Finish' : 'Next exercise'),
-                      ),
                       if (feedback != null) ...[
                         OutlinedButton(
                           onPressed: free ? () => mark('explain') : null,
@@ -454,20 +690,6 @@ class _SessionState extends State<_Session> {
                             child: const Text('Challenge feedback'),
                           ),
                       ],
-                      OutlinedButton(
-                        onPressed: free ? similar : null,
-                        child: const Text('Similar exercise'),
-                      ),
-                      TextButton(
-                        onPressed: free
-                            ? () => setState(() {
-                                clear();
-                                second = true;
-                                hinted = true;
-                              })
-                            : null,
-                        child: const Text('Try again · unscored'),
-                      ),
                     ],
                   ),
                 ],

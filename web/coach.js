@@ -1,10 +1,14 @@
 (() => {
   'use strict';
-  const base = 'http://127.0.0.1:1455';
-  const post = (path, body) => fetch(base + path, {
+  const base = window.coachBase = window.coachProduction ? '/coach-api' : 'http://127.0.0.1:1455';
+  const post = async (path, body) => {
+    const response = await fetch(base + path, {
     method: 'POST', headers: {'content-type':'application/json','x-local-coach':'1'},
     body: JSON.stringify(body), cache: 'no-store'
-  });
+    });
+    if (response.status === 401 && location.protocol === 'https:') location.replace('/');
+    return response;
+  };
   const versions = new Map();
   async function history(key, action, data) {
     if (!key.startsWith('account:') || key.length <= 8) throw Error('Sign in first.');
@@ -19,7 +23,7 @@
   window.coachDb = {
     async load(key) {
       let result = await history(key, 'load');
-      if (!result.revision) {
+      if (!result.revision && location.protocol !== 'https:') {
         const previous = await window.legacyCoach.load(key);
         if (previous) result = await history(key,'recover',JSON.parse(previous));
       }

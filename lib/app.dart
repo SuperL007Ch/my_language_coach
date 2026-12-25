@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'correction/correction_model.dart';
+
 import 'features/coach/coach_page.dart';
 import 'learning/learning_store.dart';
+import 'learning/subjects.dart';
 import 'learning/practice_page.dart';
 import 'correction/local_coach_service.dart';
 
@@ -140,6 +143,11 @@ class _StatsPageState extends State<_StatsPage> {
         (a, e) => a + (e['mistakes'] as int? ?? 0),
       );
       final right = attempts.where((e) => e['correct'] == true).length;
+      final tracked = attempts
+          .map((a) => a['practiceWords'])
+          .whereType<int>()
+          .toList();
+      final analysed = attempts.where(hasVocabulary).length;
       final counts = <String, int>{};
       for (final row in corrections) {
         for (final topic
@@ -186,17 +194,43 @@ class _StatsPageState extends State<_StatsPage> {
               runSpacing: 12,
               children: [
                 _metric('Texts reviewed', '${corrections.length}'),
-                _metric('German words', '$words'),
+                _metric('Words in Write', '$words'),
+                _metric(
+                  'Words in Practice',
+                  tracked.isEmpty && attempts.isNotEmpty
+                      ? '—'
+                      : '${tracked.fold<int>(0, (a, b) => a + b)}',
+                ),
                 _metric('Grammar mistakes', '$mistakes'),
                 _metric('Mistakes per 100 words', ratio.toStringAsFixed(1)),
                 _metric('Exercises completed', '${attempts.length}'),
                 _metric('Correct answers', '$right / ${attempts.length}'),
                 _metric('Learning topics', '${counts.length}'),
                 _metric(
-                  'With help',
+                  'Used a hint',
                   '${attempts.where((e) => e['assisted'] == true).length}',
                 ),
               ],
+            ),
+            Card(
+              child: ExpansionTile(
+                title: const Text('Practice vocabulary'),
+                subtitle: Text(
+                  analysed == 0
+                      ? 'No base words recorded · 0 of ${attempts.length} scored answers analysed'
+                      : '${vocabularyCount(attempts)} unique base words (estimate) · $analysed of ${attempts.length} scored answers analysed',
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  Text(
+                    'Practice word totals cover ${tracked.length} of ${attempts.length} scored answers, including incorrect answers. Repeated words count each time. Unscored retries are excluded.',
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Vocabulary counts correctly used words in every scored answer, even if the sentence has mistakes. Haus and Häuser count once. Missing data from earlier answers cannot be reconstructed.',
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 20),
             Text(
@@ -271,6 +305,7 @@ class _SettingsPageState extends State<_SettingsPage> {
   @override
   void initState() {
     super.initState();
+    if (LocalChatGptService.remote) return;
     service
         .models()
         .then((v) {
@@ -312,33 +347,53 @@ class _SettingsPageState extends State<_SettingsPage> {
               subtitle: const Text('No API billing fallback.'),
             ),
           ),
-          Text(
-            'Authorised model',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
-          if (!loaded) const LinearProgressIndicator(),
-          if (models.isEmpty && loaded)
-            const Text('Sign in to load models available to your account.'),
-          if (models.isNotEmpty)
-            DropdownButtonFormField<String>(
-              initialValue: selected,
-              decoration: const InputDecoration(labelText: 'Correction model'),
-              items: models
-                  .map(
-                    (m) => DropdownMenuItem(
-                      value: m['slug'],
-                      child: Text(m['displayName']!),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) async {
-                if (v != null) {
-                  await service.setModel(v);
-                  setState(() => selected = v);
-                }
-              },
+          if (!LocalChatGptService.remote) ...[
+            ListTile(
+              leading: const Icon(Icons.devices),
+              title: const Text('Connected devices'),
+              subtitle: const Text('Pair a phone or revoke access'),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => const _Devices(),
+              ),
+            ),
+            Text(
+              'Authorised model',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            if (!loaded) const LinearProgressIndicator(),
+            if (models.isEmpty && loaded)
+              const Text('Sign in to load models available to your account.'),
+            if (models.isNotEmpty)
+              DropdownButtonFormField<String>(
+                initialValue: selected,
+                decoration: const InputDecoration(
+                  labelText: 'Correction model',
+                ),
+                items: models
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m['slug'],
+                        child: Text(m['displayName']!),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) async {
+                  if (v != null) {
+                    await service.setModel(v);
+                    setState(() => selected = v);
+                  }
+                },
+              ),
+          ] else
+            ListTile(
+              leading: const Icon(Icons.refresh),
+              title: const Text('Reload shared history'),
+              onTap: service.reconnect,
             ),
           const SizedBox(height: 18),
+          SubjectPicker(store),
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: (prefs['level'] as String?) ?? 'B2',
             decoration: const InputDecoration(labelText: 'German proficiency'),
@@ -379,62 +434,164 @@ class _SettingsPageState extends State<_SettingsPage> {
           const ListTile(
             title: Text('Privacy'),
             subtitle: Text(
-              'Exercise sets, topics and results are saved on this computer in SQLite with local backups. Practice sends topic labels and submitted answers to ChatGPT. Use fictional examples.',
+              'Exercise sets, topics and results are saved on the host PC in SQLite with local backups. Practice sends topic labels and submitted answers to ChatGPT. Use fictional examples.',
             ),
           ),
-          ListTile(
-            title: const Text('Delete learning history'),
-            trailing: const Icon(Icons.delete_outline),
-            onTap: () async {
-              final yes = await showDialog<bool>(
-                context: context,
-                builder: (c) => AlertDialog(
-                  title: const Text('Delete learning history?'),
-                  content: const Text(
-                    'This removes local history, automatic backups and legacy data in this browser for this account. Other profiles and exported files are separate.',
+          if (!LocalChatGptService.remote) ...[
+            ListTile(
+              title: const Text('Delete learning history'),
+              trailing: const Icon(Icons.delete_outline),
+              onTap: () async {
+                final yes = await showDialog<bool>(
+                  context: context,
+                  builder: (c) => AlertDialog(
+                    title: const Text('Delete learning history?'),
+                    content: const Text(
+                      'This removes local history, automatic backups and legacy data in this browser for this account. Other profiles and exported files are separate.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(c, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(c, true),
+                        child: const Text('Delete'),
+                      ),
+                    ],
                   ),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(c, false),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(c, true),
-                      child: const Text('Delete'),
-                    ),
-                  ],
-                ),
-              );
-              if (yes == true) {
-                await store.delete();
-                setState(() {});
-              }
-            },
-          ),
-          if (busy) const LinearProgressIndicator(),
-          ListTile(
-            title: const Text('Export history'),
-            subtitle: const Text(
-              'Download a private JSON backup for this account.',
+                );
+                if (yes == true) {
+                  await store.delete();
+                  setState(() {});
+                }
+              },
             ),
-            onTap: busy ? null : () => manage('export'),
-          ),
-          ListTile(
-            title: const Text('Import backup'),
-            subtitle: const Text(
-              'Merge records from a saved JSON file without replacing current answers.',
+            if (busy) const LinearProgressIndicator(),
+            ListTile(
+              title: const Text('Export history'),
+              subtitle: const Text(
+                'Download a private JSON backup for this account.',
+              ),
+              onTap: busy ? null : () => manage('export'),
             ),
-            onTap: busy ? null : () => manage('import'),
-          ),
-          ListTile(
-            title: const Text('Recover browser history'),
-            subtitle: const Text(
-              'Open this app in the original browser profile first. Only records for the signed-in account are merged.',
+            ListTile(
+              title: const Text('Import backup'),
+              subtitle: const Text(
+                'Merge records from a saved JSON file without replacing current answers.',
+              ),
+              onTap: busy ? null : () => manage('import'),
             ),
-            onTap: busy ? null : () => manage('browser'),
-          ),
+            ListTile(
+              title: const Text('Recover browser history'),
+              subtitle: const Text(
+                'Open this app in the original browser profile first. Only records for the signed-in account are merged.',
+              ),
+              onTap: busy ? null : () => manage('browser'),
+            ),
+          ],
         ],
       ),
     );
   }
+}
+
+class _Devices extends StatefulWidget {
+  const _Devices();
+  @override
+  State<_Devices> createState() => _DevicesState();
+}
+
+class _DevicesState extends State<_Devices> {
+  final api = LocalChatGptService();
+  String? code, error, origin;
+  bool busy = false;
+  List devices = [];
+  @override
+  void initState() {
+    super.initState();
+    load('list');
+  }
+
+  Future<void> load(String action, [String? id]) async {
+    setState(() {
+      busy = true;
+      error = null;
+      code = null;
+    });
+    try {
+      final result = await api.devices(action, id);
+      if (!mounted) return;
+      setState(() {
+        code = result['code'] as String?;
+        origin = result['origin'] as String? ?? origin;
+        devices = result['devices'] as List? ?? devices;
+      });
+    } on CorrectionException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Connected devices'),
+    scrollable: true,
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (busy) const LinearProgressIndicator(),
+          if (error != null) Text(error!),
+          if (origin != null) ...[
+            const Text('Open this address on your own Tailscale device.'),
+            SelectableText(origin!),
+            const SizedBox(height: 12),
+            const Text(
+              'Pairing grants access to your learning history and ChatGPT plan for up to 12 hours or until the server restarts.',
+            ),
+            if (code != null) ...[
+              SelectableText(
+                code!,
+                style: Theme.of(context).textTheme.headlineMedium,
+              ),
+              const Text('One use · valid for two minutes'),
+            ],
+            FilledButton(
+              onPressed: busy ? null : () => load('code'),
+              child: const Text('Create code'),
+            ),
+            if (devices.isEmpty)
+              const Text('No paired devices. Refresh after pairing.'),
+            for (final d in devices)
+              ListTile(
+                title: Text(d['name'] as String),
+                subtitle: Text(
+                  'Until ${DateTime.fromMillisecondsSinceEpoch(d['expires'] as int).toLocal()}',
+                ),
+                trailing: TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => load('revoke', d['id'] as String),
+                  child: const Text('Revoke'),
+                ),
+              ),
+          ],
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: busy ? null : () => load('list'),
+        child: const Text('Refresh'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Close'),
+      ),
+    ],
+  );
 }

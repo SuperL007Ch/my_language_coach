@@ -125,6 +125,9 @@ class LearningStore extends ChangeNotifier {
     await save();
   }
 
+  bool hasSavedWords(Map<String, dynamic> row) =>
+      row['correct'] is bool && row['lemmaIds'] is List;
+
   // Persist the session and its first-attempt statistics in one IndexedDB write.
   Future<void> savePractice(
     Map<String, dynamic>? session, {
@@ -145,6 +148,8 @@ class LearningStore extends ChangeNotifier {
         } else {
           rows[index] = {
             ...attempt,
+            if (hasSavedWords(rows[index]) && !hasSavedWords(attempt))
+              'lemmaIds': rows[index]['lemmaIds'],
             'date': rows[index]['date'],
             'assisted': rows[index]['assisted'],
           };
