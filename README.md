@@ -1,53 +1,62 @@
-# German Learning Coach
+# Language Coach
 
-A local Flutter web application for German correction through the official Sign in with ChatGPT open-source flow. ChatGPT OAuth credentials remain in a loopback-only Node backend; the Flutter browser never receives tokens. No Firebase project, API key, or separate API billing path is used.
+Every day, people use artificial intelligence to correct their writing. Too often, the corrections are copied, pasted and forgotten.
 
-## Start locally
+Language Coach turns everyday writing into personalised language learning. It helps learners understand their mistakes, practise what they have learned and gradually become more confident and independent.
 
-Terminal 1:
+Language Coach is a free, open-source, self-hosted application. The software has no ads, paywalls, application subscription fees, developer analytics, or separately billed API fallback. AI use depends on the user's own eligible ChatGPT plan, its allowances and settings, and any applicable credits.
 
-```bash
-cd ~/Projects/my_language_coach/functions
-npm install
-npm run build
-npm start
-```
+Language Coach is an independent community project. It is not affiliated with or endorsed by OpenAI.
 
-Terminal 2:
+## What it does
 
-```bash
-cd ~/Projects/my_language_coach
+- Corrects writing and provides a professional rewrite and an additional polished version, with explanations and highlighted changes.
+- Offers AI-generated translation practice and feedback, saved exercise history, repeat practice, and discussion of exercise answers.
+- Tracks learning topics, corrections, exercise attempts, vocabulary, and course statistics.
+- Supports these practice directions: English → German, German → English, German → French, German → Latin, and Latin → German.
+- Provides per-course levels from A1 to C2. Latin levels are approximate. German output uses Swiss Standard German spelling where applicable; English explanations are available in the German learning flow.
+- Keeps learning data on the user's host in SQLite with local JSON backups. Private access from a user's own devices can be set up with Tailscale Serve and device pairing.
+
+There is no built-in speech or pronunciation practice at this time. The course and AI features depend on the capabilities and availability of the user's authorised ChatGPT account.
+
+## Privacy and AI use
+
+The host stores ChatGPT OAuth credentials locally with restrictive file permissions. Learning history is stored under the host user's configuration directory in account-separated SQLite files and local backups. In browser-only development or during legacy-data recovery, records may also be present in that browser's IndexedDB.
+
+Writing submitted for correction, exercise-generation context, and answers submitted for AI evaluation are sent to OpenAI through the user's authorised ChatGPT connection. Do not submit confidential company material unless you have permission to do so. See [Privacy](PRIVACY.md) for details, export, deletion, and network behaviour.
+
+## Installation
+
+The currently documented and locally tested development environment is Linux with Flutter and Node.js 22.22.1. Windows and macOS have not been verified. See [installation instructions](docs/installation.md) for ordinary desktop setup and the optional private-device configuration.
+
+Quick start from the project directory:
+
+```sh
 flutter pub get
-flutter run -d chrome --web-hostname 127.0.0.1 --web-port 5173
+cd functions && npm ci && cd ..
+bash start-private.sh
 ```
 
-The backend binds to `127.0.0.1:1455` and permits the Flutter web origin `http://127.0.0.1:5173`. On first use, select **Continue with ChatGPT**, approve both identity and ChatGPT plan usage in the official browser flow, and return to the app. Correcting German uses the authorized model and returns structured, validated JSON after a streamed Responses API request completes.
+The script builds the web frontend and TypeScript backend and starts the PC and private-device listeners on loopback. It requires a signed-in Tailscale host configuration. For ordinary local development, follow the instructions in [docs/installation.md](docs/installation.md).
 
-Backend credentials are written to `~/.config/my-language-coach/siwc-credentials.json` with owner-only directory and file permissions. Set `COACH_DATA_DIR` to use another private local directory. Set `COACH_ALLOWED_ORIGINS` only when intentionally changing the frontend origin.
+## Mobile access
 
-## Prevent additional ChatGPT credit use
+The web interface is responsive. Optional private iPhone access uses the host PC, Tailscale Serve, HTTPS, and one-time device pairing; it is not a public hosted service. The PC must remain available. See [private device access](docs/private-device-access.md). Local browser storage does not synchronise between devices by itself.
 
-In ChatGPT open **Settings → Usage**. Turn off **Allow apps to use credits after reaching your usage limit**. Under **App limits**, set German Learning Coach below 100% or disable its plan usage. Also review automatic credit-purchase settings separately. The app never falls back to API-key billing.
+## Known limitations and roadmap
 
-## Checks
+- ChatGPT sign-in is an OpenAI preview integration and depends on account eligibility, available models, service limits, and OpenAI's current terms.
+- No built-in pronunciation or speech-recognition component is implemented.
+- Tailscale device access has not been verified on every operating system or every phone/browser combination.
+- Learning history is self-hosted; users must protect their host, browser profile, exported files, and backups.
+- Planned work includes broader clean-install testing, accessibility improvements, more language directions, and optional pronunciation learning.
 
-```bash
-flutter analyze
-flutter test
-flutter build web --web-hostname 127.0.0.1
-cd functions
-npm test
-npm run build
-```
+## Contributing
 
-See [the integration notes](docs/SIWC_INTEGRATION.md) for the flow and current limitations.
+Contributions from developers, language teachers, linguists, translators, learners, and accessibility specialists are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening an issue or pull request. Use fictional examples when describing private writing or exercise content.
 
-## Learning data and device use
+## Licence and disclaimer
 
-Learning metadata is stored in this browser's IndexedDB and keyed by the ChatGPT account email returned during sign-in. Original correspondence is never written to that database. Browser data is local to this browser and device; it does not sync to an iPhone. Cross-device sync requires a secured authenticated cloud repository and explicit conflict and privacy rules. The repository boundary is in `lib/learning/learning_store.dart` for a future Firebase implementation.
+Original project code is provided under [GNU AGPL version 3 only](LICENSE), SPDX `AGPL-3.0-only`. Third-party packages and assets retain their own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Performance diagnostics
-
-The local backend writes timing-only diagnostics to its terminal: credential reuse/refresh time, model discovery on cache misses, model response time, first model text time, JSON validation, and total backend request time. The browser console reports response body and JSON parse time. These diagnostics do not include credentials or submitted text. A before/after live ChatGPT comparison requires an authorised account and a controlled repeated test; no account was connected during this implementation, so the results cannot be presented as a measured live improvement.
-
-The current practice release builds deterministic short exercises from correction topics. It does not yet include every requested exercise format, full review scheduling, trend charts, export UI, or reminder controls. These are known follow-up items rather than simulated features.
+Language Coach provides learning assistance, not certified translations, legal advice, or professional review. Check important translations and corrections yourself. ChatGPT and OpenAI are names and services of their respective owner; this community project is independent and is not endorsed by OpenAI.

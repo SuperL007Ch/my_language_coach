@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:web/web.dart' as web;
 
 import 'correction/correction_model.dart';
 
@@ -247,6 +248,45 @@ class _SettingsPageState extends State<_SettingsPage> {
               'Exercise sets, topics and results are saved on the host PC in SQLite with local backups. Practice sends topic labels and submitted answers to ChatGPT. Use fictional examples.',
             ),
           ),
+          const SizedBox(height: 18),
+          Text('About', style: Theme.of(context).textTheme.titleLarge),
+          const ListTile(
+            leading: Icon(Icons.language),
+            title: Text('Language Coach'),
+            subtitle: Text(
+              'Free and open-source language learning\nCopyright © 2026 SuperL007Ch\nLicensed under GNU AGPL v3.0 only',
+            ),
+          ),
+          _AboutLink(
+            label: 'GitHub repository',
+            url: 'https://github.com/SuperL007Ch/my_language_coach',
+            icon: Icons.open_in_new,
+          ),
+          _AboutLink(
+            label: 'Source code',
+            url: 'https://github.com/SuperL007Ch/my_language_coach',
+            icon: Icons.code,
+          ),
+          _AboutLink(
+            label: 'Licence',
+            url: 'https://github.com/SuperL007Ch/my_language_coach/blob/main/LICENSE',
+            icon: Icons.description_outlined,
+          ),
+          _AboutLink(
+            label: 'Privacy documentation',
+            url: 'https://github.com/SuperL007Ch/my_language_coach/blob/main/PRIVACY.md',
+            icon: Icons.privacy_tip_outlined,
+          ),
+          _AboutLink(
+            label: 'Contribution guidelines',
+            url: 'https://github.com/SuperL007Ch/my_language_coach/blob/main/CONTRIBUTING.md',
+            icon: Icons.handshake_outlined,
+          ),
+          _AboutLink(
+            label: 'Report an issue',
+            url: 'https://github.com/SuperL007Ch/my_language_coach/issues/new/choose',
+            icon: Icons.feedback_outlined,
+          ),
           if (!LocalChatGptService.remote) ...[
             ListTile(
               title: const Text('Delete learning history'),
@@ -304,6 +344,22 @@ class _SettingsPageState extends State<_SettingsPage> {
       ),
     );
   }
+}
+
+class _AboutLink extends StatelessWidget {
+  const _AboutLink({required this.label, required this.url, required this.icon});
+
+  final String label;
+  final String url;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    leading: Icon(icon),
+    title: Text(label),
+    trailing: const Icon(Icons.arrow_outward, size: 18),
+    onTap: () => web.window.open(url, '_blank', 'noopener,noreferrer'),
+  );
 }
 
 class _Devices extends StatefulWidget {
