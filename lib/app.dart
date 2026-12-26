@@ -39,7 +39,10 @@ class _ShellState extends State<_Shell> {
       store: LearningStore.shared,
       request: LocalChatGptService().practice,
     ),
-    CourseStatistics(LearningStore.shared, request: LocalChatGptService().practice),
+    CourseStatistics(
+      LearningStore.shared,
+      request: LocalChatGptService().practice,
+    ),
     const _SettingsPage(),
   ];
   static const labels = ['Write', 'Practice', 'Statistics', 'Settings'];
@@ -347,7 +350,11 @@ class _SettingsPageState extends State<_SettingsPage> {
 }
 
 class _AboutLink extends StatelessWidget {
-  const _AboutLink({required this.label, required this.url, required this.icon});
+  const _AboutLink({
+    required this.label,
+    required this.url,
+    required this.icon,
+  });
 
   final String label;
   final String url;
