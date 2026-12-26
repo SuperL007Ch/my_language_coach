@@ -23,6 +23,8 @@ The lockfile also resolves Dart/Flutter packages including `async`, `characters`
 
 There are no runtime npm dependencies declared by `functions/package.json`; the backend uses Node.js built-ins, including `node:sqlite`. Node.js itself has separate licensing and bundled third-party notices; consult the exact Node.js distribution used. Do not bundle Node without retaining its applicable notices.
 
+The planned Linux package bundles official Node.js 22.22.1 and the AppImage type-2 runtime. Node's upstream `LICENSE` is included in the package. The type-2 runtime and its statically linked components require separate notice review; see [bundled runtime notices](packaging/linux/third-party-runtime-notices.md). This packaging inventory does not claim complete legal clearance.
+
 ## Assets and optional components
 
 The app uses Flutter Material icons and platform launcher/launch assets. No separately downloaded font or pronunciation package is declared in the current Flutter configuration, and there is no built-in pronunciation component. Review the origin and licence of any future replacement app icons, fonts, screenshots, or sound assets before adding them. Platform project scaffolding may contain notices from the relevant Android, Apple, or Flutter toolchains.

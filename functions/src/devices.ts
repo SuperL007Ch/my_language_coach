@@ -45,7 +45,8 @@ export class Sessions {
   }
 }
 export const sessions=new Sessions();
-export const localOrigin='http://127.0.0.1:5173';
+export const localWebPort=Number(process.env.COACH_WEB_PORT??5173);
+export const localOrigin=`http://127.0.0.1:${localWebPort}`;
 const allowed=new Set(['GET /auth/status','POST /correction/stream','POST /history',
   'POST /api/practice/generate','POST /api/practice/evaluate','POST /api/practice/similar']);
 const types:Record<string,string>={'.html':'text/html','.js':'text/javascript','.wasm':'application/wasm','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon','.ttf':'font/ttf','.otf':'font/otf','.woff2':'font/woff2'};
@@ -61,7 +62,7 @@ const rootPage=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name=
 <small>Only pair your own device. It can access your learning history and use your connected ChatGPT plan for up to 12 hours.</small></html>`;
 
 type Config={root:string; origin:string;login:string; account:()=>Promise<string|undefined>;
-  api:(req:IncomingMessage,res:ServerResponse,remote:boolean)=>Promise<void>};
+  api:(req:IncomingMessage,res:ServerResponse,remote:boolean)=>Promise<void>;desktop?:boolean;instanceSecret?:string};
 export function webHandler(config:Config,remote:boolean){
   return async(req:IncomingMessage,res:ServerResponse)=>{
     const stop=(status:number,text='Access denied')=>{res.writeHead(status,{'content-type':'text/plain; charset=utf-8'});res.end(text);};
@@ -74,7 +75,12 @@ export function webHandler(config:Config,remote:boolean){
       if(!path.startsWith('/') || path.startsWith('//')) return stop(400);
       if(remote){
         if(!config.login || !config.origin || req.headers['tailscale-user-login']!==config.login) return stop(403);
-      }else if(req.headers.host!=='127.0.0.1:5173') return stop(403);
+      }else if(req.headers.host!==`127.0.0.1:${localWebPort}`) return stop(403);
+      if(!remote && path==='/__language_coach_health' && req.method==='GET'){
+        if(config.desktop && (!config.instanceSecret || req.headers['x-language-coach-instance']!==config.instanceSecret))return stop(403);
+        res.writeHead(200,{'content-type':'application/json; charset=utf-8'});
+        res.end('{"application":"language-coach","status":"ready"}');return;
+      }
       const origin=remote?config.origin:localOrigin;
       if((req.method!=='GET'||req.headers.origin) && req.headers.origin!==origin) return stop(403);
       const account=remote?await config.account():undefined;
@@ -126,7 +132,7 @@ export function webHandler(config:Config,remote:boolean){
       if(!target.startsWith(root+sep))return stop(404);
       const body=await readFile(target);
       res.setHeader('Content-Type',types[extname(target)]??'application/octet-stream');
-      res.end(file==='coach.js'?'window.coachProduction=true;\n'+body.toString():body);
+      res.end(file==='coach.js'?`window.coachProduction=true;window.coachDesktop=${config.desktop===true};\n`+body.toString():body);
     }catch{
       if(!res.headersSent)stop(404,'Unavailable. Check your PC and reload.');
       else res.end();

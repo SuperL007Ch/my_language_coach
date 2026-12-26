@@ -1,4 +1,4 @@
-import {sessions,webHandler} from './devices.js';
+import {localWebPort,sessions,webHandler} from './devices.js';
 import {fileURLToPath} from 'node:url';
 import {history} from './history.js';
 import {previewer, type Preview} from './preview.js';
@@ -7,7 +7,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { createHash, createPublicKey, randomBytes, randomUUID, verify } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const ISSUER = 'https://auth.openai.com';
 const RESOURCE = 'https://api.openai.com/v1';
@@ -16,7 +16,7 @@ const TOKEN_ENDPOINT = `${ISSUER}/api/accounts/oauth/token`;
 const CALLBACK_PATH = '/auth/callback';
 const REQUIRED_SCOPE = 'chatgpt.tokens.use.direct';
 const API_ORIGIN = 'http://127.0.0.1:1455';
-const APP_NAME = 'German Learning Coach';
+const APP_NAME = 'Language Coach';
 export function writingInstructions(language: unknown = 'de'): string {
   const target = language === 'de' ? 'Swiss Standard German (always ss instead of ß, retain umlauts)'
     : language === 'en' ? 'English (respect the original regional spelling convention)'
@@ -82,7 +82,7 @@ export type Correction = {
 
 const dataPath = process.env.COACH_DATA_DIR ?? join(homedir(), '.config', 'my-language-coach');
 const credentialsPath = join(dataPath, 'siwc-credentials.json');
-const allowedOrigins = new Set((process.env.COACH_ALLOWED_ORIGINS ?? 'http://127.0.0.1:5173').split(',').map((x) => x.trim()).filter((origin) => {
+const allowedOrigins = new Set((process.env.COACH_ALLOWED_ORIGINS ?? `http://127.0.0.1:${Number(process.env.COACH_WEB_PORT??5173)}`).split(',').map((x) => x.trim()).filter((origin) => {
   try {
     const parsed = new URL(origin);
     return parsed.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(parsed.hostname);
@@ -96,6 +96,7 @@ let jwksCache: { uri: string; keys: JsonWebKey[] } | undefined;
 let refreshInFlight: Promise<Credential> | undefined;
 let modelCache: { subject?: string; models: Array<{ slug: string; displayName: string }>; expiresAt: number } | undefined;
 let preferredModel: string | undefined;
+let desktopShutdown: (()=>void) | undefined;
 
 type JsonWebKey = { kid?: string; kty: string; n?: string; e?: string; crv?: string; x?: string; y?: string };
 
@@ -514,6 +515,15 @@ async function route(req: IncomingMessage, res: ServerResponse, remote=false): P
   }
   if (req.headers['x-local-coach'] !== '1') return sendJson(res, 403, { error: 'Missing local application request marker.' });
   try {
+    if(req.method==='GET' && url.pathname==='/health'){
+      if(process.env.COACH_DESKTOP_MODE==='1'&&(!process.env.COACH_INSTANCE_SECRET||req.headers['x-language-coach-instance']!==process.env.COACH_INSTANCE_SECRET))return sendJson(res,403,{error:'Health verification failed.'});
+      return sendJson(res,200,{application:'language-coach',status:'ready'});
+    }
+    if(req.method==='POST' && url.pathname==='/app/shutdown'){
+      if(remote || process.env.COACH_DESKTOP_MODE!=='1' || origin!==`http://127.0.0.1:${localWebPort}`) return sendJson(res,403,{error:'Desktop shutdown is available only from the local desktop session.'});
+      res.once('finish',()=>desktopShutdown?.());
+      return sendJson(res,200,{status:'shutting-down'});
+    }
     if (!remote && req.method==='POST' && url.pathname.startsWith('/devices/')) {
       if(!process.env.COACH_REMOTE_ORIGIN || !process.env.COACH_REMOTE_LOGIN) return sendJson(res,409,{error:'Use the private start script with Tailscale enabled.'});
       const body=await readJson(req);
@@ -655,12 +665,44 @@ export function startWeb() {
   const login=process.env.COACH_REMOTE_LOGIN??'';
   if(!/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+\.ts\.net$/.test(origin) || !login.trim()) throw Error('Expected your Tailscale HTTPS origin and login.');
   const config={root:fileURLToPath(new URL('../../build/web/',import.meta.url)),origin,login,account:activeAccount,api:route};
-  const hosts=[false,true].map(remote=>createServer(webHandler(config,remote)).listen(remote?5174:5173,'127.0.0.1'));
-  console.log('PC: http://127.0.0.1:5173   Private device (after Serve setup): '+origin);
+  const hosts=[false,true].map(remote=>createServer(webHandler(config,remote)).listen(remote?5174:localWebPort,'127.0.0.1'));
+  console.log(`PC: http://127.0.0.1:${localWebPort}   Private device (after Serve setup): `+origin);
   return hosts;
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {
-  if(process.argv.includes('--private')) startWeb();
-  startServer();
+export function startDesktop(){
+  const root=fileURLToPath(new URL('../../build/web/',import.meta.url));
+  const config={root,origin:`http://127.0.0.1:${localWebPort}`,login:'',account:activeAccount,api:route,desktop:true,instanceSecret:process.env.COACH_INSTANCE_SECRET};
+  const servers=[
+    createServer((req,res)=>{void route(req,res);}).listen(port,'127.0.0.1'),
+    createServer(webHandler(config,false)).listen(localWebPort,'127.0.0.1'),
+  ];
+  let stopping=false;
+  const shutdown=()=>{
+    if(stopping)return;
+    stopping=true;
+    for(const server of servers) if(server.listening) server.close();
+    if(process.connected)process.disconnect();
+  };
+  desktopShutdown=shutdown;
+  if(process.channel)process.once('disconnect',shutdown);
+  for(const server of servers) server.on('error',error=>{
+    const code=(error as NodeJS.ErrnoException).code;
+    process.stderr.write(code==='EADDRINUSE'
+      ? 'Language Coach cannot start because a required local port is already in use. Close the other Language Coach instance or free port 1455 or 5173, then retry.\n'
+      : 'Language Coach could not start a local service. Check the application log and retry.\n');
+    shutdown();
+    process.exitCode=1;
+  });
+  return servers;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  if(process.argv.includes('--desktop')){
+    process.env.COACH_DESKTOP_MODE='1';
+    startDesktop();
+  }else{
+    if(process.argv.includes('--private')) startWeb();
+    startServer();
+  }
 }

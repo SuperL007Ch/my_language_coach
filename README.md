@@ -27,7 +27,7 @@ Writing submitted for correction, exercise-generation context, and answers submi
 
 ## Installation
 
-The currently documented and locally tested development environment is Linux with Flutter and Node.js 22.22.1. Windows and macOS have not been verified. See [installation instructions](docs/installation.md) for ordinary desktop setup and the optional private-device configuration.
+The planned Linux x86_64 distribution is a self-contained AppImage, with a portable `.tar.gz` alternative for computers without AppImage/FUSE support. A release has not been published yet. When available, ordinary desktop users can follow [the Linux installation guide](docs/linux-installation.md); developers can use [the packaging instructions](docs/linux-packaging.md).
 
 Quick start from the project directory:
 
@@ -38,6 +38,10 @@ bash start-private.sh
 ```
 
 The script builds the web frontend and TypeScript backend and starts the PC and private-device listeners on loopback. It requires a signed-in Tailscale host configuration. For ordinary local development, follow the instructions in [docs/installation.md](docs/installation.md).
+
+## Linux distribution
+
+The packaging command is `bash scripts/build-release-linux.sh`. It bundles the production web app, Node.js runtime, SQLite backend, original teal icon, and licence notices. User state stays in `~/.config/my-language-coach/` across application upgrades. See [docs/linux-installation.md](docs/linux-installation.md) for the non-technical guide. The source currently has no pronunciation or eSpeak implementation; this is not included in the package.
 
 ## Mobile access
 

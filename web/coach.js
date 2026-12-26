@@ -1,5 +1,6 @@
 (() => {
   'use strict';
+  window.coachDesktop = window.coachDesktop === true;
   const base = window.coachBase = window.coachProduction ? '/coach-api' : 'http://127.0.0.1:1455';
   const post = async (path, body) => {
     const response = await fetch(base + path, {

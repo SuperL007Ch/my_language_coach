@@ -8,6 +8,8 @@ import 'correction_model.dart';
 
 @JS('coachBase')
 external JSString get _coachBase;
+@JS('coachDesktop')
+external JSBoolean get _coachDesktop;
 
 @JS('streamGerman')
 external JSPromise<JSString> _stream(
@@ -46,6 +48,7 @@ class ChatGptAccountStatus {
 
 class LocalChatGptService {
   static bool get remote => web.window.location.protocol == 'https:';
+  static bool get desktop => _coachDesktop.toDart;
   String get _base => _coachBase.toDart;
   void reconnect() => web.window.location.replace('/');
   Future<Map<String, dynamic>> devices(String action, [String? id]) =>
@@ -80,6 +83,10 @@ class LocalChatGptService {
         body: const {},
       ))['remoteRevocationConfirmed'] ==
       true;
+
+  Future<void> quit() async {
+    await _request('POST', '/app/shutdown', body: const {});
+  }
 
   Future<void> dismissWelcome() async {
     await _request('POST', '/auth/welcome-dismiss', body: const {});

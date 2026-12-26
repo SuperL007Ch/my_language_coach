@@ -27,3 +27,15 @@
 ## Build or test failure
 
 Check installed Flutter/Dart and Node versions, then run `flutter pub get` and `npm ci` in `functions`. See the exact compiler/test output; do not suppress a failure by deleting lockfiles or stored user data.
+
+## AppImage does not open
+
+Check that the file is allowed to execute in its file Properties. If the desktop reports missing FUSE or mounting failure, use the portable `.tar.gz` alternative and start `LanguageCoach` from the extracted folder. The portable package still requires a normal Linux desktop browser and `xdg-open` to open the interface.
+
+## Local port is occupied
+
+Language Coach uses `127.0.0.1:1455` and `127.0.0.1:5173`. It will not stop an unrelated process or open an unidentified service. Close the other app or wait until the port is free, then launch Language Coach again. If another Language Coach instance is healthy, launching a second copy opens the existing page instead.
+
+## Bundled runtime or configuration problem
+
+Re-download or re-extract the full package if it reports missing runtime files. If the user configuration directory is not writable or the disk is full, correct that issue before retrying. Do not remove the configuration directory to troubleshoot; it contains local credentials, SQLite records, and backups. Consult [Privacy](../PRIVACY.md) before sharing any diagnostic information.

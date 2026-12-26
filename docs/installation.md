@@ -1,58 +1,46 @@
 # Installation
 
-## Current support status
+Language Coach is a self-hosted application. This guide describes the existing Linux development setup and points to the one-file Linux beta package when it is available. The project has been exercised on Linux; Windows and macOS have not been verified.
 
-The current project and build commands have been exercised in a Linux development environment with Flutter and Node.js 22.22.1. This is not a clean-install certification. Windows and macOS are not yet verified. iPhone access is an optional advanced setup described in [private device access](private-device-access.md).
+## Linux beta package
 
-## Requirements
+For ordinary desktop use, follow [Linux installation](linux-installation.md). It covers the AppImage and portable archive, first launch, ChatGPT sign-in, practice, upgrades, and keeping or removing personal data. No developer tools are needed to run a built package.
 
-- Linux host for the currently documented setup.
-- Flutter SDK compatible with the Dart constraint in `pubspec.yaml`.
-- Node.js 22 and npm.
-- A browser with modern web platform and IndexedDB support.
-- An eligible ChatGPT account for AI features. Availability and allowances depend on the user's plan, settings, and applicable credits.
+## Run from the source checkout
 
-## Desktop setup
+The source workflow requires Flutter, Node.js 22, npm, and a modern browser.
 
-1. Clone the repository and enter the project directory.
-2. Install project dependencies:
+1. Install Flutter and Node.js 22 using their official project instructions.
+2. From the repository root, install the locked dependencies:
 
    ```sh
-   flutter pub get
+   flutter pub get --enforce-lockfile
    cd functions
    npm ci
    cd ..
    ```
 
-3. In the first terminal, start the backend:
+3. Start the backend in one terminal:
 
    ```sh
    cd functions
    npm start
    ```
 
-4. In a second terminal at the project root, start the Flutter development server:
+4. Start the Flutter development frontend from the project root in another terminal:
 
    ```sh
    flutter run -d chrome --web-port 5173
    ```
 
-5. Open the local frontend on the host and complete ChatGPT sign-in there. OAuth callbacks remain on the host's loopback backend.
+5. On the host computer, open the local app and complete ChatGPT sign-in. The OAuth callback remains on `127.0.0.1:1455`.
 
-For the combined build-and-private startup flow (which requires a configured Tailscale host), from the project root run:
+The backend stores user configuration, credentials, SQLite learning records, and backups under `~/.config/my-language-coach/` by default. `COACH_DATA_DIR` can select an alternate directory. Keep this directory private and backed up. See [Privacy](../PRIVACY.md).
 
-```sh
-bash start-private.sh
-```
+## Optional private phone access
 
-This builds Flutter web and TypeScript, then starts the local and private-device servers. It requires Tailscale signed in on the host and its device DNS/login information. After an existing build, `bash start-private.sh --skip-build` skips compilation.
+Private mobile access is an advanced, optional setup. It requires the owner to configure Tailscale and use the existing private device access workflow. Follow [Private device access](private-device-access.md). Desktop operation does not require Tailscale. Never enable Funnel or router port forwarding for this app.
 
-Do not expose backend or frontend ports with router forwarding or Tailscale Funnel.
+## Build a Linux release package
 
-## Optional iPhone access
-
-Use the advanced [private device access guide](private-device-access.md). The host PC stays in control of ChatGPT OAuth and SQLite data. Tailscale Serve provides the private HTTPS route; a phone is paired with a temporary code and can be revoked in Settings. This is not automatic browser storage sync or a public hosting service.
-
-## Data locations
-
-By default, the backend uses `~/.config/my-language-coach/`; `COACH_DATA_DIR` can select another directory. Back up this directory securely. The host stores OAuth credentials separately from account-scoped learning databases. See [Privacy](../PRIVACY.md) before using personal or business content.
+Maintainers can build the Linux x86_64 packages with `bash scripts/build-release-linux.sh`. The requirements and verification scope are in [Linux packaging](linux-packaging.md).

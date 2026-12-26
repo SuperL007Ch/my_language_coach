@@ -7,6 +7,7 @@
 - **SQLite history store:** account-separated `history.sqlite` files live below the configured data directory. Local JSON snapshots support recovery. Save operations validate and merge records without replacing unrelated account data.
 - **Browser IndexedDB:** supports local legacy records and migration/recovery from the original browser profile. It is not cross-device synchronisation by itself.
 - **Optional Tailscale Serve:** exposes the private web listener to an authenticated tailnet over HTTPS. Application pairing creates revocable device sessions. OAuth callback and host credentials remain local to the PC.
+- **Linux desktop package:** bundles the production Flutter Web output, compiled TypeScript files, and a pinned Node.js runtime. Its launcher owns loopback ports 1455 and 5173, uses a per-user single-instance lock, and keeps writable data in the existing user configuration directory.
 
 ## Request and data flow
 
@@ -23,3 +24,5 @@ Correction text and AI exercise answers are sent to OpenAI when the user request
 ## Trust boundaries and data
 
 The host operating-system account is the primary storage boundary. Anyone with access to the host account or unprotected backups may read local data. Paired devices are trusted clients with access to shared learning history and the host's authorised AI functionality. Keep listeners on loopback and restrict tailnet membership. See [Privacy](../PRIVACY.md) and [Security](../SECURITY.md).
+
+The Linux package has a local-only mode by default. It does not configure Tailscale or expose services beyond loopback. The source currently contains no pronunciation or eSpeak implementation.

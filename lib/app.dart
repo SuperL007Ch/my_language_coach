@@ -290,6 +290,61 @@ class _SettingsPageState extends State<_SettingsPage> {
             url: 'https://github.com/SuperL007Ch/my_language_coach/issues/new/choose',
             icon: Icons.feedback_outlined,
           ),
+          if (LocalChatGptService.desktop)
+            ListTile(
+              leading: const Icon(Icons.power_settings_new),
+              title: const Text('Quit Language Coach'),
+              subtitle: const Text('Stop the local application on this computer.'),
+              onTap: () async {
+                final yes = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('Quit Language Coach?'),
+                    content: const Text(
+                      'Learning changes are saved as you work. This will stop the local application on this computer. Paired devices will disconnect.',
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context, false),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context, true),
+                        child: const Text('Quit'),
+                      ),
+                    ],
+                  ),
+                );
+                if (yes != true || !context.mounted) return;
+                try {
+                  await service.quit();
+                  if (context.mounted) {
+                    await showDialog<void>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (context) => AlertDialog(
+                        title: const Text('Language Coach is stopping'),
+                        content: const Text(
+                          'Your saved learning history remains on this computer. You can close this browser tab.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Close'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                } on CorrectionException catch (error) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(error.message)),
+                    );
+                  }
+                }
+              },
+            ),
           if (!LocalChatGptService.remote) ...[
             ListTile(
               title: const Text('Delete learning history'),

@@ -49,6 +49,9 @@ siwc-credentials.json
 *.rpm
 *.snap
 *.flatpak
+.packaging-cache/
+.packaging-work/
+/release/
 .vscode/settings.json
 .vscode/launch.json
 .vscode/tasks.json

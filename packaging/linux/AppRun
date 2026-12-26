@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+if [ -n "${APPDIR:-}" ]; then
+  app_root="$APPDIR/usr/lib/language-coach"
+else
+  app_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  app_root="$app_dir/usr/lib/language-coach"
+fi
+
+node="$app_root/runtime/bin/node"
+launcher="$app_root/launcher.mjs"
+if [ ! -x "$node" ] || [ ! -r "$launcher" ]; then
+  echo 'Language Coach is incomplete. Re-download the application package.' >&2
+  exit 1
+fi
+
+exec "$node" "$launcher" "$app_root" "$@"
