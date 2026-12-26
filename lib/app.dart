@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'correction/correction_model.dart';
 
 import 'features/coach/coach_page.dart';
+import 'learning/course_statistics.dart';
+import 'learning/course_levels.dart';
 import 'learning/learning_store.dart';
 import 'learning/subjects.dart';
 import 'learning/practice_page.dart';
@@ -13,7 +15,7 @@ class GermanCoachApp extends StatelessWidget {
   static final navigation = ValueNotifier<int>(0);
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'German Learning Coach',
+    title: 'Language Coach',
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b62)),
       useMaterial3: true,
@@ -36,7 +38,7 @@ class _ShellState extends State<_Shell> {
       store: LearningStore.shared,
       request: LocalChatGptService().practice,
     ),
-    const _StatsPage(),
+    CourseStatistics(LearningStore.shared, request: LocalChatGptService().practice),
     const _SettingsPage(),
   ];
   static const labels = ['Write', 'Practice', 'Statistics', 'Settings'];
@@ -90,182 +92,6 @@ class _ShellState extends State<_Shell> {
       ),
     );
   }
-}
-
-class _StatsPage extends StatefulWidget {
-  const _StatsPage();
-  @override
-  State<_StatsPage> createState() => _StatsPageState();
-}
-
-class _StatsPageState extends State<_StatsPage> {
-  String range = 'All time';
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: LearningStore.shared,
-    builder: (context, _) {
-      final s = LearningStore.shared;
-      if (!s.ready || s.account == null) {
-        return const Center(
-          child: Text(
-            'History unavailable. Check your account and local backend on Write.',
-          ),
-        );
-      }
-      final now = DateTime.now();
-      final days = switch (range) {
-        'Last 7 days' => 7,
-        'Last 90 days' => 90,
-        _ => 30,
-      };
-      final since = range == 'All time'
-          ? null
-          : DateTime(
-              now.year,
-              now.month,
-              now.day,
-            ).subtract(Duration(days: days - 1));
-      bool inRange(Map<String, dynamic> row) {
-        final parsed = DateTime.tryParse(row['date']?.toString() ?? '');
-        if (parsed == null) return false;
-        final local = parsed.toLocal();
-        return since == null || !local.isBefore(since);
-      }
-
-      final corrections = s.corrections.where(inRange).toList();
-      final attempts = s.attempts.where(inRange).toList();
-      final words = corrections.fold<int>(
-        0,
-        (a, e) => a + (e['words'] as int? ?? 0),
-      );
-      final mistakes = corrections.fold<int>(
-        0,
-        (a, e) => a + (e['mistakes'] as int? ?? 0),
-      );
-      final right = attempts.where((e) => e['correct'] == true).length;
-      final tracked = attempts
-          .map((a) => a['practiceWords'])
-          .whereType<int>()
-          .toList();
-      final analysed = attempts.where(hasVocabulary).length;
-      final counts = <String, int>{};
-      for (final row in corrections) {
-        for (final topic
-            in (row['topics'] as List? ?? const []).whereType<Map>()) {
-          final key = topic['category'].toString();
-          counts[key] = (counts[key] ?? 0) + 1;
-        }
-      }
-      final categories = {
-        ...counts.keys,
-        ...attempts.map((a) => a['category'].toString()),
-      };
-      final ratio = words == 0 ? 0.0 : mistakes * 100 / words;
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Learning statistics'),
-          actions: [
-            DropdownButton<String>(
-              value: range,
-              items: [
-                'Last 7 days',
-                'Last 30 days',
-                'Last 90 days',
-                'All time',
-              ].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(),
-              onChanged: (v) => setState(() => range = v!),
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            if (corrections.isEmpty && attempts.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                    'Your learning dashboard will fill in after your first correction and practice attempt.',
-                  ),
-                ),
-              ),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                _metric('Texts reviewed', '${corrections.length}'),
-                _metric('Words in Write', '$words'),
-                _metric(
-                  'Words in Practice',
-                  tracked.isEmpty && attempts.isNotEmpty
-                      ? '—'
-                      : '${tracked.fold<int>(0, (a, b) => a + b)}',
-                ),
-                _metric('Grammar mistakes', '$mistakes'),
-                _metric('Mistakes per 100 words', ratio.toStringAsFixed(1)),
-                _metric('Exercises completed', '${attempts.length}'),
-                _metric('Correct answers', '$right / ${attempts.length}'),
-                _metric('Learning topics', '${counts.length}'),
-                _metric(
-                  'Used a hint',
-                  '${attempts.where((e) => e['assisted'] == true).length}',
-                ),
-              ],
-            ),
-            Card(
-              child: ExpansionTile(
-                title: const Text('Practice vocabulary'),
-                subtitle: Text(
-                  analysed == 0
-                      ? 'No base words recorded · 0 of ${attempts.length} scored answers analysed'
-                      : '${vocabularyCount(attempts)} unique base words (estimate) · $analysed of ${attempts.length} scored answers analysed',
-                ),
-                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                children: [
-                  Text(
-                    'Practice word totals cover ${tracked.length} of ${attempts.length} scored answers, including incorrect answers. Repeated words count each time. Unscored retries are excluded.',
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Vocabulary counts correctly used words in every scored answer, even if the sentence has mistakes. Haus and Häuser count once. Missing data from earlier answers cannot be reconstructed.',
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'Grammar categories',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            ...categories.map(
-              (category) => ListTile(
-                title: Text(category),
-                subtitle: Text('${counts[category] ?? 0} observed mistake(s)'),
-                trailing: Text(
-                  'Attempts: ${attempts.where((a) => a['category'] == category).length}',
-                ),
-              ),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-  Widget _metric(String label, String value) => SizedBox(
-    width: 210,
-    child: Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(value, style: Theme.of(context).textTheme.headlineSmall),
-            Text(label),
-          ],
-        ),
-      ),
-    ),
-  );
 }
 
 class _SettingsPage extends StatefulWidget {
@@ -394,24 +220,7 @@ class _SettingsPageState extends State<_SettingsPage> {
           const SizedBox(height: 18),
           SubjectPicker(store),
           const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            initialValue: (prefs['level'] as String?) ?? 'B2',
-            decoration: const InputDecoration(labelText: 'German proficiency'),
-            items: [
-              'A1',
-              'A2',
-              'B1',
-              'B2',
-              'C1',
-              'C2',
-            ].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(),
-            onChanged: (v) async {
-              prefs['level'] = v;
-              store.data['preferences'] = prefs;
-              await store.save();
-              setState(() {});
-            },
-          ),
+          CourseLevels(store),
           ListTile(
             title: const Text('German variant'),
             subtitle: Text(
@@ -424,8 +233,9 @@ class _SettingsPageState extends State<_SettingsPage> {
             trailing: IconButton(
               icon: const Icon(Icons.add),
               onPressed: () async {
-                prefs['dailyTarget'] = (prefs['dailyTarget'] as int? ?? 5) + 1;
-                store.data['preferences'] = prefs;
+                final latest = store.data['preferences'];
+                latest['dailyTarget'] =
+                    (latest['dailyTarget'] as int? ?? 5) + 1;
                 await store.save();
                 setState(() {});
               },

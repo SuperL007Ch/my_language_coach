@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../correction/correction_model.dart';
+import 'course.dart';
+import 'course_levels.dart';
 import 'discussion.dart';
 import 'learning_store.dart';
 import 'subjects.dart';
@@ -30,7 +32,7 @@ const labels = {
   'style': 'Correct · optional improvement',
   'partial': 'Partly correct',
   'incorrect': 'Needs correction',
-  'objective': 'Valid German · task incomplete',
+  'objective': 'Grammatical · task incomplete',
   'defective': 'Flawed exercise · unscored',
   'uncertain': 'Unable to judge · unscored',
 };
@@ -76,17 +78,25 @@ class PracticePage extends StatelessWidget {
           ? const Center(
               child: Text('Connect ChatGPT on the Write screen to practise.'),
             )
-          : _Session(
+          : IndexedStack(
               key: ValueKey(store.revision),
-              store: store,
-              request: request,
+              index: store.practiceCourse.index,
+              children: [
+                for (final course in Course.values)
+                  _Session(course: course, store: store, request: request),
+              ],
             ),
     ),
   );
 }
 
 class _Session extends StatefulWidget {
-  const _Session({super.key, required this.store, required this.request});
+  const _Session({
+    required this.course,
+    required this.store,
+    required this.request,
+  });
+  final Course course;
   final LearningStore store;
   final PracticeRequest request;
   @override
@@ -100,14 +110,103 @@ class _SessionState extends State<_Session> {
   late final int version;
   bool get current => mounted && version == store.revision;
   Json? get session {
-    final saved = store.data['session'] as Json?;
-    return saved?['format'] == 'en-de-v1' ? saved : null;
+    final saved = store.data[course.sessionKey] as Json?;
+    return saved?['format'] == '${course.id}-v1' ? saved : null;
   }
 
   int get index => session?['index'] ?? 0;
   List get items => session?['items'] ?? [];
   Json get item => items[index] as Json;
-  String get level => store.data['preferences']?['level'] ?? 'B2';
+  Course get course => widget.course;
+  Iterable<Json> get courseAttempts => store.attempts.where(course.includes);
+  List<Json> get topicsForCourse => store.writingTopics(course);
+  String get level => courseLevel(store, course);
+  bool get beginner => !course.original && level == 'A1';
+  bool get hasCards => session?['cards'] is List;
+  int get cardIndex => session?['study'] ?? -1;
+
+  Future<void> study(int position) => run('Saving…', () async {
+    await saveSession({...session!, 'study': position});
+    if (current && scroll.hasClients) scroll.jumpTo(0);
+  });
+
+  Widget studyCard(BuildContext context) {
+    final cards = session!['cards'] as List;
+    final card = cards[cardIndex];
+    final lastCard = cardIndex == cards.length - 1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'A1 · Wort ${cardIndex + 1} von ${cards.length}',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                Text(course.source),
+                SelectableText(
+                  card['source'],
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+                const Divider(height: 36),
+                Text(course.target),
+                SelectableText(
+                  card['target'],
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          'Lies beide Wörter laut. Danach übersetzt du die drei Wörter und zwei kurze Sätze.',
+        ),
+        const SizedBox(height: 12),
+        FilledButton(
+          onPressed: free ? () => study(lastCard ? -1 : cardIndex + 1) : null,
+          child: Text(
+            lastCard
+                ? (session!['review'] == true
+                      ? 'Zurück zur Übung'
+                      : 'Jetzt üben')
+                : 'Nächstes Wort',
+          ),
+        ),
+        if (cardIndex > 0)
+          TextButton(
+            onPressed: free ? () => study(cardIndex - 1) : null,
+            child: const Text('Vorheriges Wort'),
+          ),
+        if (session!['review'] == true && !lastCard)
+          TextButton(
+            onPressed: free ? () => study(-1) : null,
+            child: const Text('Zurück zur Übung'),
+          ),
+      ],
+    );
+  }
+
+  Future<void> saveSession(
+    Json? session, {
+    Json? attempt,
+    bool replace = false,
+  }) => store.savePractice(
+    session,
+    attempt: attempt,
+    replace: replace,
+    course: course,
+  );
+  Json courseItem(dynamic value) {
+    final parsed = readItem(value);
+    if (!course.includes(parsed)) throw const FormatException();
+    return parsed;
+  }
+
   final discussions = <String, List<Json>>{};
   bool discussing = false;
   Json? feedback;
@@ -144,8 +243,11 @@ class _SessionState extends State<_Session> {
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
-  Future<Json> send(String action, Json data) =>
-      widget.request(action, {'account': store.account, ...data});
+  Future<Json> send(String action, Json data) => widget.request(action, {
+    'account': store.account,
+    ...data,
+    'course': course.id,
+  });
   Future<void> run(String label, Future<void> Function() work) async {
     if (!free || !current) return;
     setState(() {
@@ -169,45 +271,63 @@ class _SessionState extends State<_Session> {
     }
   }
 
-  Future<void> start() =>
-      run('Preparing your personalised exercises…', () async {
-        final topics = store.topics
-            .map((e) => e['category'].toString().trim())
-            .where((e) => e.isNotEmpty)
-            .toSet()
-            .toList();
-        final request = subjectRequest(store);
-        final result = await send('generate', {
-          'level': level,
-          'topics': topics,
-          ...request,
-        });
-        if (!current) return;
-        final list = result['exercises'];
-        if (list is! List || list.length != 5) throw const FormatException();
-        final batch = list.map(readItem).toList();
-        if (batch.map((e) => e['id']).toSet().length != 5) {
-          throw const FormatException();
-        }
-        final prefs = store.data['preferences'] as Json;
-        final rotation = request['rotation'] as int;
-        prefs['subjectRotation'] = rotation + 1;
-        try {
-          await store.savePractice({
-            'format': 'en-de-v1',
-            'items': batch,
-            'index': 0,
-          });
-        } catch (_) {
-          prefs['subjectRotation'] = rotation;
-          rethrow;
-        }
-        if (current) {
-          finished = null;
-          drafts.clear();
-          clear();
-        }
+  Future<void> start() => run(
+    'Preparing your personalised exercises…',
+    () async {
+      final requestedLevel = level;
+      final withCards = beginner;
+      final topics = topicsForCourse
+          .map((e) => e['category'].toString().trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList();
+      final request = subjectRequest(store);
+      request['rotation'] = store.data['preferences'][course.rotationKey] ?? 0;
+      final result = await send('generate', {
+        'level': level,
+        'topics': topics,
+        ...request,
       });
+      if (!current) return;
+      final list = result['exercises'];
+      if (list is! List || list.length != 5) throw const FormatException();
+      final batch = list.map(courseItem).toList();
+      if (batch.map((e) => e['id']).toSet().length != 5) {
+        throw const FormatException();
+      }
+      if (withCards &&
+          (batch.take(3).any((x) => x['stage'] != 'word') ||
+              batch.skip(3).any((x) => x['stage'] != 'sentence'))) {
+        throw const FormatException();
+      }
+      final prefs = store.data['preferences'] as Json;
+      final rotation = request['rotation'] as int;
+      prefs[course.rotationKey] = rotation + 1;
+      try {
+        await saveSession({
+          'format': '${course.id}-v1',
+          'level': requestedLevel,
+          if (withCards) ...{
+            'cards': [
+              for (final word in batch.take(3))
+                {'source': word['question'], 'target': word['referenceAnswer']},
+            ],
+            'study': 0,
+          },
+          'items': batch,
+          'index': 0,
+        });
+      } catch (_) {
+        prefs[course.rotationKey] = rotation;
+        rethrow;
+      }
+      if (current) {
+        finished = null;
+        drafts.clear();
+        clear();
+      }
+    },
+  );
 
   Future<void> mark([String mode = 'grade', String reason = '']) async {
     if (answer.text.trim().isEmpty) return;
@@ -235,7 +355,7 @@ class _SessionState extends State<_Session> {
         }
         final correct = score(verdict);
         if (!second && (correct != null || verdict == 'defective')) {
-          await store.savePractice(
+          await saveSession(
             {...session!, 'done': true},
             attempt: {
               'id': id,
@@ -266,7 +386,7 @@ class _SessionState extends State<_Session> {
   bool get missingVocabulary =>
       !second &&
       score(feedback?['verdict']) != null &&
-      store.attempts.any(
+      courseAttempts.any(
         (row) => row['id'] == item['id'] && !hasVocabulary(row),
       );
 
@@ -278,7 +398,7 @@ class _SessionState extends State<_Session> {
       'answer': answer.text.trim(),
     });
     if (!current || item['id'] != id) return;
-    final row = store.attempts.where((e) => e['id'] == id).firstOrNull;
+    final row = courseAttempts.where((e) => e['id'] == id).firstOrNull;
     if (row == null || row['correct'] is! bool) return;
     final updated = {...row, 'lemmaIds': result['lemmaIds']};
     if (!hasVocabulary(updated)) {
@@ -286,7 +406,7 @@ class _SessionState extends State<_Session> {
         'No base words identified. Your score is unchanged.',
       );
     }
-    await store.savePractice(session, attempt: updated, replace: true);
+    await saveSession(session, attempt: updated, replace: true);
   });
 
   Future<void> challenge() async {
@@ -319,10 +439,10 @@ class _SessionState extends State<_Session> {
   }
 
   Future<void> similar() => run('Preparing a related exercise…', () async {
-    final fresh = readItem(
+    final fresh = courseItem(
       await send('similar', {
         'exercise': item,
-        'level': level,
+        'level': session?['level'] ?? level,
         ...subjectRequest(store, current: item['subject'] as String?),
       }),
     );
@@ -360,9 +480,9 @@ class _SessionState extends State<_Session> {
       'hints': hints.toList(),
       'done':
           locked.contains(nextId) ||
-          store.attempts.any((a) => a['id'] == nextId),
+          courseAttempts.any((a) => a['id'] == nextId),
     };
-    await store.savePractice(finish ? null : state);
+    await saveSession(finish ? null : state);
     if (!current) return;
     if (finish) {
       finished = state;
@@ -387,7 +507,7 @@ class _SessionState extends State<_Session> {
   }
 
   Future<void> reopen() => run('Opening…', () async {
-    await store.savePractice(finished!);
+    await saveSession(finished!);
     if (current) {
       finished = null;
       restore();
@@ -397,7 +517,7 @@ class _SessionState extends State<_Session> {
   Future<void> next() => run('Saving…', () async {
     final finish = index + 1 == items.length;
     final ids = items.map((e) => e['id']).toSet();
-    final attempts = store.attempts
+    final attempts = courseAttempts
         .where((e) => ids.contains(e['id']))
         .toList();
     await move(index + 1, items);
@@ -440,24 +560,42 @@ class _SessionState extends State<_Session> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              CoursePicker(course, free ? store.selectCourse : null),
+              gap,
+              if (session != null &&
+                  (session!['level'] != level &&
+                      (session!['level'] != null || beginner))) ...[
+                Text(
+                  'Level changed to $level. Finish this set or replace it. Scored answers are saved.',
+                ),
+                OutlinedButton(
+                  onPressed: free ? start : null,
+                  child: Text('Start new $level set'),
+                ),
+                gap,
+              ],
               if (session == null) ...[
                 Text(
-                  'Five English-to-German translations · $level',
+                  beginner
+                      ? 'A1 · Drei Wörter und zwei kurze Sätze'
+                      : 'Five translations · $level',
                   style: theme.textTheme.headlineSmall,
                 ),
+                gap,
+                LevelField(store, course, enabled: free),
                 gap,
                 SubjectPicker(store, enabled: free),
                 gap,
                 Text(
-                  store.topics.isEmpty
-                      ? 'Start with general German grammar.'
-                      : 'Based on ${store.topics.length} grammar topics from your corrections.',
+                  topicsForCourse.isEmpty
+                      ? 'Translate into ${course.target}. Feedback in ${course.original ? 'English' : 'German'}.'
+                      : 'Based on ${topicsForCourse.length} grammar topics from your corrections.',
                 ),
                 gap,
                 Wrap(
                   spacing: 6,
                   children: [
-                    for (final t in store.topics.take(8))
+                    for (final t in topicsForCourse.take(8))
                       Chip(label: Text(t['category'].toString())),
                   ],
                 ),
@@ -476,7 +614,24 @@ class _SessionState extends State<_Session> {
                   icon: const Icon(Icons.play_arrow),
                   label: const Text('Start daily practice'),
                 ),
+              ] else if (hasCards && cardIndex >= 0) ...[
+                studyCard(context),
               ] else ...[
+                if (hasCards)
+                  TextButton.icon(
+                    onPressed: free
+                        ? () => run('Saving…', () async {
+                            await saveSession({
+                              ...session!,
+                              'study': 0,
+                              'review': true,
+                            });
+                            if (current && !show) hinted = true;
+                          })
+                        : null,
+                    icon: const Icon(Icons.style_outlined),
+                    label: const Text('Wörter wiederholen'),
+                  ),
                 LinearProgressIndicator(
                   value: (index + (show ? 1 : 0)) / items.length,
                 ),
@@ -520,16 +675,18 @@ class _SessionState extends State<_Session> {
                   TextField(
                     controller: answer,
                     readOnly: !free || show,
-                    minLines: 2,
+                    minLines: item['stage'] == 'word' ? 1 : 2,
                     maxLines: 6,
                     maxLength: 2000,
                     onChanged: (_) => setState(() {
                       error = null;
                       retry = null;
                     }),
-                    decoration: const InputDecoration(
-                      labelText: 'Your German translation',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: item['stage'] == 'word'
+                          ? 'Your ${course.target} word'
+                          : 'Your ${course.target} translation',
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                 if (!show)

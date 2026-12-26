@@ -14,6 +14,7 @@ test('PKCE challenge is an unpadded SHA-256 base64url digest', () => {
 test('correction data is validated before it reaches Flutter', () => {
   const result = validateCorrection({
     correctedText: 'Heute habe ich eine App entwickelt.',
+    polishedText: 'Heute habe ich eine App entwickelt.',
     improvedText: 'Heute habe ich eine App zum Deutschlernen entwickelt.',
     mistakes: [{ original: 'ein App', correction: 'eine App', category: 'Gender', explanation: 'App is feminine.', grammarRule: 'Use feminine accusative eine.' }],
     styleSuggestions: [],
@@ -61,7 +62,7 @@ test('stream processor preserves subscription usage-limit errors', async () => {
 
 test('unchanged versions are restored locally and incomplete responses rejected',async()=>{
   const {expandCorrection}=await import('./server.js');
-  const row={correctedText:null,improvedText:null,mistakes:[],styleSuggestions:[]};
+  const row={correctedText:null,improvedText:null,polishedText:null,mistakes:[],styleSuggestions:[]};
   const source='Vielen Dank für Ihre Rückmeldung.';
   assert.equal(expandCorrection(row,source).improvedText,source);
   assert.equal(expandCorrection({...row,correctedText:'Guten Tag.'},source).improvedText,'Guten Tag.');
@@ -74,4 +75,18 @@ test('completed stream does not wait for transport close',{timeout:1500},async()
     controller.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed"}\n\n'));
   }});
   assert.equal(await consumeResponseStream(new Response(body)),'ok');
+});
+
+test('Write supports only the four writing languages and distinguishes the three versions',async()=>{
+  const {writingInstructions,expandCorrection}=await import(new URL(serverPath,import.meta.url).href);
+  for(const [code,name] of [['de','Swiss Standard German'],['en','English'],['fr','standard French'],['la','Classical Latin']]){
+    assert.ok(writingInstructions(code).includes(name));
+  }
+  assert.equal(writingInstructions(),writingInstructions('de'));
+  assert.throws(()=>writingInstructions('translate this'));
+  const raw={correctedText:null,improvedText:'Professional',polishedText:'Polished',mistakes:[],styleSuggestions:[]};
+  const out=expandCorrection(raw,'Original');
+  assert.deepEqual([out.correctedText,out.improvedText,out.polishedText],['Original','Professional','Polished']);
+  assert.equal(expandCorrection({...raw,polishedText:null},'A').polishedText,'Professional');
+  for(const polishedText of [undefined,42,'   '])assert.throws(()=>expandCorrection({...raw,polishedText},'A'));
 });

@@ -133,7 +133,7 @@ class _ChoicesState extends State<_Choices> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Choose the settings for your next five English-to-German translations. Your grammar goals stay the same.',
+              'Choose the settings for your next five translations. Subjects apply across courses.',
             ),
             const SizedBox(height: 12),
             Wrap(

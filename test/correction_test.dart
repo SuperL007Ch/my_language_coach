@@ -4,6 +4,7 @@ import 'package:my_language_coach/correction/correction_model.dart';
 const valid = {
   'correctedText': 'Guten Tag.',
   'improvedText': 'Guten Tag.',
+  'polishedText': 'Guten Tag.',
   'mistakes': <Object>[],
   'styleSuggestions': <Object>[],
 };

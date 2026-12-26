@@ -7,6 +7,7 @@ class CorrectionResult {
   const CorrectionResult({
     required this.correctedText,
     required this.improvedText,
+    required this.polishedText,
     required this.mistakes,
     required this.styleSuggestions,
     required this.vocabulary,
@@ -14,7 +15,7 @@ class CorrectionResult {
     this.selectedModel = 'Unknown',
     this.backendMs = 0,
   });
-  final String correctedText, improvedText;
+  final String correctedText, improvedText, polishedText;
   final List<GrammarMistake> mistakes;
   final List<StyleSuggestion> styleSuggestions;
   final List<VocabularyItem> vocabulary;
@@ -30,6 +31,7 @@ class CorrectionResult {
       return CorrectionResult(
         correctedText: _string(value, 'correctedText'),
         improvedText: _string(value, 'improvedText'),
+        polishedText: _string(value, 'polishedText'),
         mistakes: _list(value, 'mistakes', GrammarMistake.fromJson),
         styleSuggestions: _list(
           value,

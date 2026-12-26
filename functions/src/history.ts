@@ -27,7 +27,7 @@ const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
 function merge(current:Row,old:Row) {
   const result=structuredClone(current);
   for(const key of ['corrections','attempts']) {
-    const identity=(r:Row)=>r.id ?? r.exerciseId ?? digest(JSON.stringify(r));
+    const identity=(r:Row)=>JSON.stringify([r.course??'en-de',r.id ?? r.exerciseId ?? digest(JSON.stringify(r))]);
     const seen=new Set(result[key].map(identity));
     for(const row of old[key]) {
       if(seen.has(identity(row))) continue;
@@ -42,7 +42,7 @@ function merge(current:Row,old:Row) {
     if(!prior || topic.count>prior.count) topics.set(topic.category,structuredClone(topic));
   }
   const examples=new Map<string,Row[]>();
-  for(const row of result.corrections) for(const t of row.topics) {
+  for(const row of result.corrections) if((row.course??'en-de')==='en-de') for(const t of row.topics) {
     const category=t.category || 'Other';
     const list=examples.get(category) ?? [];
     list.push(t);

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../../correction/correction_model.dart';
 import '../../correction/local_coach_service.dart';
+import 'writing.dart';
 import '../../learning/learning_store.dart';
 import '../../app.dart';
 
@@ -14,6 +15,8 @@ class CoachPage extends StatefulWidget {
 }
 
 class _CoachPageState extends State<CoachPage> {
+  WritingLanguage _language = WritingLanguage.german;
+  String get _name => _language.nameForDisplay;
   final _service = LocalChatGptService();
   final _controller = TextEditingController();
   ChatGptAccountStatus? _account;
@@ -158,6 +161,7 @@ class _CoachPageState extends State<CoachPage> {
       final original = _controller.text;
       final result = await _service.correct(
         original,
+        language: _language.code,
         onPreview: (corrected, improved) {
           if (!active()) return;
           setState(() {
@@ -190,6 +194,7 @@ class _CoachPageState extends State<CoachPage> {
           .toList();
       try {
         await LearningStore.shared.addCorrection(
+          course: _language.course,
           words: words,
           mistakes: result.mistakes.length,
           topics: topics,
@@ -294,7 +299,7 @@ class _CoachPageState extends State<CoachPage> {
         _account?.connected == true && _account?.planUsageEnabled == true;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('German Learning Coach'),
+        title: const Text('Language Coach'),
         actions: [
           IconButton(
             tooltip: 'Settings',
@@ -326,8 +331,33 @@ class _CoachPageState extends State<CoachPage> {
                 onSignIn: _signIn,
               ),
               const SizedBox(height: 22),
+              DropdownButtonFormField<WritingLanguage>(
+                initialValue: _language,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Writing language',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final lang in WritingLanguage.values)
+                    DropdownMenuItem(value: lang, child: Text(lang.label)),
+                ],
+                onChanged: _correcting
+                    ? null
+                    : (value) {
+                        if (value == null || value == _language) return;
+                        setState(() {
+                          _language = value;
+                          _error = null;
+                          _result = null;
+                          _preview = null;
+                          _professional = null;
+                        });
+                      },
+              ),
+              const SizedBox(height: 20),
               Text(
-                'Correct your German',
+                'Correct your $_name',
                 style: Theme.of(context).textTheme.headlineMedium,
               ),
               const SizedBox(height: 8),
@@ -341,18 +371,20 @@ class _CoachPageState extends State<CoachPage> {
                 minLines: 6,
                 maxLines: 14,
                 maxLength: 12000,
-                decoration: const InputDecoration(
-                  labelText: 'German text',
+                style: const TextStyle(fontSize: 19, height: 1.5),
+                decoration: InputDecoration(
+                  labelText: '$_name text',
                   alignLabelWithHint: true,
                   hintText: 'Enter the text you want corrected…',
-                  border: OutlineInputBorder(),
+                  border: const OutlineInputBorder(),
                 ),
                 onChanged: (_) {
                   setState(() => _result = null);
                 },
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 10,
                 children: [
                   TextButton.icon(
                     onPressed: _correcting || _controller.text.isEmpty
@@ -365,10 +397,10 @@ class _CoachPageState extends State<CoachPage> {
                     icon: const Icon(Icons.clear),
                     label: const Text('Clear'),
                   ),
-                  const SizedBox(width: 12),
                   FilledButton.icon(
                     onPressed:
                         !connected ||
+                            _controller.text.trim().isEmpty ||
                             _correcting ||
                             _checkingAccount ||
                             !LearningStore.shared.ready
@@ -381,7 +413,7 @@ class _CoachPageState extends State<CoachPage> {
                           )
                         : const Icon(Icons.auto_fix_high),
                     label: Text(
-                      _correcting ? 'Correcting…' : 'Correct my German',
+                      _correcting ? 'Correcting…' : 'Correct my $_name',
                     ),
                   ),
                 ],
@@ -394,38 +426,53 @@ class _CoachPageState extends State<CoachPage> {
                 const SizedBox(height: 16),
                 const LinearProgressIndicator(),
                 const Text('Preview · Checking grammar and style…'),
-                _TextResultCard(
-                  title: 'Corrected German',
+                WritingCard(
+                  title: 'Corrected $_name',
+                  subtitle: 'Necessary edits only. New wording is underlined.',
+                  original: _controller.text.trim(),
                   text: text,
-                  mistakes: const [],
                   onCopy: () => _copy(text),
                 ),
                 if (_professional case final improved?)
-                  _TextResultCard(
-                    title: 'Professional German',
+                  WritingCard(
+                    title: 'Professional $_name',
+                    subtitle:
+                        'Clear, natural wording for a professional audience.',
                     text: improved,
-                    mistakes: const [],
                     onCopy: () => _copy(improved),
                   ),
               ],
               if (_result case final result?) ...[
                 const SizedBox(height: 24),
-                _TextResultCard(
-                  title: 'Corrected German',
+                WritingCard(
+                  title: 'Corrected $_name',
+                  subtitle: 'Necessary edits only. New wording is underlined.',
+                  original: _controller.text.trim(),
                   text: result.correctedText,
-                  mistakes: result.mistakes,
                   onCopy: () => _copy(result.correctedText),
                 ),
-                _TextResultCard(
-                  title: 'Professional German',
+                _MistakesCard(mistakes: result.mistakes),
+                WritingCard(
+                  title: 'Professional $_name',
+                  subtitle:
+                      'Clear, natural wording for a professional audience.',
                   text: result.improvedText,
-                  mistakes: const [],
                   onCopy: () => _copy(result.improvedText),
                 ),
-                _MistakesCard(mistakes: result.mistakes),
+                WritingCard(
+                  title: 'Polished $_name',
+                  text: result.polishedText,
+                  subtitle: result.polishedText == result.improvedText
+                      ? 'The professional version already reads naturally.'
+                      : 'A refined version with the same meaning and tone.',
+                  onCopy: () => _copy(result.polishedText),
+                ),
                 _StyleCard(suggestions: result.styleSuggestions),
                 FilledButton.icon(
-                  onPressed: () => GermanCoachApp.navigation.value = 1,
+                  onPressed: () {
+                    LearningStore.shared.selectCourse(_language.course);
+                    GermanCoachApp.navigation.value = 1;
+                  },
                   icon: const Icon(Icons.school_outlined),
                   label: const Text('Practise my mistakes'),
                 ),
@@ -522,91 +569,6 @@ class _ErrorBanner extends StatelessWidget {
   );
 }
 
-class _TextResultCard extends StatelessWidget {
-  const _TextResultCard({
-    required this.title,
-    required this.text,
-    required this.mistakes,
-    required this.onCopy,
-  });
-  final String title;
-  final String text;
-  final List<GrammarMistake> mistakes;
-  final VoidCallback onCopy;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Copy $title',
-                onPressed: onCopy,
-                icon: const Icon(Icons.content_copy),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SelectableText.rich(_highlighted(text, mistakes, context)),
-        ],
-      ),
-    ),
-  );
-
-  TextSpan _highlighted(
-    String value,
-    List<GrammarMistake> mistakes,
-    BuildContext context,
-  ) {
-    final ranges = <({int start, int end})>[];
-    for (final mistake in mistakes) {
-      if (mistake.correction.isEmpty) continue;
-      final start = value.indexOf(mistake.correction);
-      if (start >= 0 &&
-          !ranges.any(
-            (range) =>
-                start < range.end &&
-                start + mistake.correction.length > range.start,
-          )) {
-        ranges.add((start: start, end: start + mistake.correction.length));
-      }
-    }
-    ranges.sort((a, b) => a.start.compareTo(b.start));
-    if (ranges.isEmpty) return TextSpan(text: value);
-    final spans = <TextSpan>[];
-    var cursor = 0;
-    for (final range in ranges) {
-      if (range.start > cursor) {
-        spans.add(TextSpan(text: value.substring(cursor, range.start)));
-      }
-      spans.add(
-        TextSpan(
-          text: value.substring(range.start, range.end),
-          style: TextStyle(
-            backgroundColor: Theme.of(context).colorScheme.tertiaryContainer,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-      );
-      cursor = range.end;
-    }
-    if (cursor < value.length) {
-      spans.add(TextSpan(text: value.substring(cursor)));
-    }
-    return TextSpan(children: spans);
-  }
-}
-
 class _MistakesCard extends StatelessWidget {
   const _MistakesCard({required this.mistakes});
   final List<GrammarMistake> mistakes;
@@ -632,7 +594,7 @@ class _MistakesCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${mistake.original}  →  ${mistake.correction}',
+                      '${mistake.original.isEmpty ? '(insert)' : mistake.original}  →  ${mistake.correction.isEmpty ? '(remove)' : mistake.correction}',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     Text(mistake.category),

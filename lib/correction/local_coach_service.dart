@@ -10,7 +10,11 @@ import 'correction_model.dart';
 external JSString get _coachBase;
 
 @JS('streamGerman')
-external JSPromise<JSString> _stream(JSString text, JSFunction callback);
+external JSPromise<JSString> _stream(
+  JSString text,
+  JSFunction callback,
+  JSString language,
+);
 
 @JS('coachDb.manage')
 external JSPromise<JSString> _manage(JSString account, JSString action);
@@ -86,6 +90,7 @@ class LocalChatGptService {
 
   Future<CorrectionResult> correct(
     String text, {
+    required String language,
     required void Function(String corrected, String? improved) onPreview,
   }) async {
     void receive(JSString raw) {
@@ -97,7 +102,7 @@ class LocalChatGptService {
     }
 
     try {
-      final raw = await _stream(text.toJS, receive.toJS).toDart;
+      final raw = await _stream(text.toJS, receive.toJS, language.toJS).toDart;
       final event = jsonDecode(raw.toDart) as Map<String, dynamic>;
       if (event['error'] is String) {
         throw CorrectionException(event['error'] as String);

@@ -80,8 +80,8 @@
     }
   };
 
-  window.streamGerman = async (text, preview) => {
-    const response = await post('/correction/stream',{text});
+  window.streamGerman = async (text, preview, language = "de") => {
+    const response = await post('/correction/stream',{text,language});
     if (!response.ok) return JSON.stringify({error:'Check the local backend and restart it after updating.'});
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

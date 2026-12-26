@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'course.dart';
 import 'learning_persistence.dart';
 import 'learning_persistence_factory.dart';
 
@@ -12,6 +13,12 @@ class LearningStore extends ChangeNotifier {
   final LearningPersistence _persistence;
   String? _accountKey;
   String? get account => _accountKey?.substring('account:'.length);
+  Course practiceCourse = Course.englishGerman;
+  void selectCourse(Course course) {
+    practiceCourse = course;
+    notifyListeners();
+  }
+
   int revision = 0;
   bool ready = false;
 
@@ -20,6 +27,7 @@ class LearningStore extends ChangeNotifier {
 
   Future<void> openFor(String? account) async {
     final key = account == null || account.isEmpty ? null : 'account:$account';
+    practiceCourse = Course.englishGerman;
     final version = ++revision;
     ready = false;
     notifyListeners();
@@ -93,17 +101,23 @@ class LearningStore extends ChangeNotifier {
     required int mistakes,
     required List<Map<String, dynamic>> topics,
     String? id,
+    Course course = Course.englishGerman,
   }) async {
     final correctionRows = (data['corrections'] as List)
         .cast<Map<String, dynamic>>();
     if (id != null && correctionRows.any((row) => row['id'] == id)) return;
     correctionRows.add({
+      'course': course.id,
       'id': id ?? DateTime.now().microsecondsSinceEpoch.toString(),
       'date': DateTime.now().toIso8601String(),
       'words': words,
       'mistakes': mistakes,
       'topics': topics,
     });
+    if (!course.original) {
+      await save();
+      return;
+    }
     final learningRows = (data['topics'] as List).cast<Map<String, dynamic>>();
     for (final item in topics) {
       final category = item['category']?.toString() ?? 'Other';
@@ -125,21 +139,60 @@ class LearningStore extends ChangeNotifier {
     await save();
   }
 
+  List<Map<String, dynamic>> writingTopics(Course course) {
+    if (course.original) return topics;
+    final names = <String>{};
+    for (final row in corrections.where(course.includes)) {
+      for (final topic in (row['topics'] as List? ?? []).whereType<Map>()) {
+        if (topic['category'] is String) names.add(topic['category']);
+      }
+    }
+    return [
+      for (final name in names) {'category': name},
+    ];
+  }
+
   bool hasSavedWords(Map<String, dynamic> row) =>
       row['correct'] is bool && row['lemmaIds'] is List;
 
-  // Persist the session and its first-attempt statistics in one IndexedDB write.
+  // Older scores can only be linked while their exact session still exists.
+  Map<String, Map<String, dynamic>> sessionExercises(
+    Course course, [
+    Map<String, dynamic>? next,
+  ]) {
+    final result = <String, Map<String, dynamic>>{};
+    for (final state in [data[course.sessionKey], next]) {
+      if (state is! Map || state['items'] is! List) continue;
+      for (final item
+          in (state['items'] as List).whereType<Map<String, dynamic>>()) {
+        if (course.includes(item) &&
+            item['id'] is String &&
+            item['question'] is String) {
+          result[item['id']] = item;
+        }
+      }
+    }
+    return result;
+  }
+
+  // Save the generated exercise with its score, never the learner's answer.
   Future<void> savePractice(
     Map<String, dynamic>? session, {
     Map<String, dynamic>? attempt,
     bool replace = false,
+    Course course = Course.englishGerman,
   }) async {
     final owner = data;
-    final old = owner['session'];
+    final old = owner[course.sessionKey];
     final previous = owner['attempts'];
+    final items = sessionExercises(course, session);
+    final rows = attempts;
     if (attempt != null) {
-      final rows = attempts;
-      final index = rows.indexWhere((r) => r['id'] == attempt['id']);
+      attempt = {...attempt, 'course': course.id};
+
+      final index = rows.indexWhere(
+        (r) => course.includes(r) && r['id'] == attempt!['id'],
+      );
       if (index < 0) {
         if (attempt['correct'] != null) rows.add(attempt);
       } else if (replace) {
@@ -155,13 +208,18 @@ class LearningStore extends ChangeNotifier {
           };
         }
       }
-      owner['attempts'] = rows;
     }
-    owner['session'] = session;
+    for (final row in rows) {
+      if (!course.includes(row) || row['exercise'] != null) continue;
+      final item = items[row['exerciseId'] ?? row['id']];
+      if (item != null) row['exercise'] = item;
+    }
+    owner['attempts'] = rows;
+    owner[course.sessionKey] = session;
     try {
       await save();
     } catch (_) {
-      owner['session'] = old;
+      owner[course.sessionKey] = old;
       owner['attempts'] = previous;
       rethrow;
     }
