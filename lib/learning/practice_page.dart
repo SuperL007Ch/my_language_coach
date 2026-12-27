@@ -6,6 +6,7 @@ import 'course_levels.dart';
 import 'discussion.dart';
 import 'learning_store.dart';
 import 'subjects.dart';
+import 'proficiency.dart';
 
 typedef Json = Map<String, dynamic>;
 typedef PracticeRequest = Future<Json> Function(String action, Json body);
@@ -271,9 +272,19 @@ class _SessionState extends State<_Session> {
     }
   }
 
+  Future<void> help({bool solution = false}) => run('Saving…', () async {
+    final hints = <String>{...?session!['hints']?.cast<String>(), item['id']};
+    await saveSession({...session!, 'hints': hints.toList(), if (solution) 'done': true});
+    if (current) {
+      hinted = true;
+      revealed = solution;
+    }
+  });
+
   Future<void> start() => run(
     'Preparing your personalised exercises…',
     () async {
+      final report = ProgressReport(store, course);
       final requestedLevel = level;
       final withCards = beginner;
       final topics = topicsForCourse
@@ -286,6 +297,8 @@ class _SessionState extends State<_Session> {
       final result = await send('generate', {
         'level': level,
         'topics': topics,
+        'stretch': report.stretch,
+        if (report.adaptive && report.focus != null) 'focus': report.focus,
         ...request,
       });
       if (!current) return;
@@ -338,6 +351,7 @@ class _SessionState extends State<_Session> {
       () async {
         final result = await send('evaluate', {
           'exercise': item,
+          'level': item['taskLevel'] ?? session?['level'],
           'answer': text,
           'mode': mode,
           'reason': reason,
@@ -364,6 +378,9 @@ class _SessionState extends State<_Session> {
               'correct': correct,
               'verdict': verdict,
               'assisted': hinted,
+              'taskLevel': item['taskLevel'] ?? session?['level'],
+              'independent': !hinted && !revealed && item['similar'] != true,
+              if (validRatings(result['skills'])) 'skills': result['skills'],
               'practiceWords': practiceWords(text),
               if (correct != null && result['lemmaIds'] is List)
                 'lemmaIds': result['lemmaIds'],
@@ -378,7 +395,10 @@ class _SessionState extends State<_Session> {
           return;
         }
         feedback = result;
-        detail = null;
+        detail = !second && correct != null && item['stage'] != 'word' &&
+                !validRatings(result['skills'])
+            ? 'Graded, but skill ratings were unavailable. This answer does not affect readiness.'
+            : null;
       },
     );
   }
@@ -442,11 +462,13 @@ class _SessionState extends State<_Session> {
     final fresh = courseItem(
       await send('similar', {
         'exercise': item,
-        'level': session?['level'] ?? level,
+        'level': item['taskLevel'] ?? session?['level'] ?? level,
         ...subjectRequest(store, current: item['subject'] as String?),
       }),
     );
     if (!current) return;
+    fresh['similar'] = true;
+    fresh['taskLevel'] = item['taskLevel'] ?? session?['level'];
     final list = [...items]..insert(index + 1, fresh);
     await move(index + 1, list);
   });
@@ -550,6 +572,8 @@ class _SessionState extends State<_Session> {
     final show =
         feedback != null || revealed || (!second && session?['done'] == true);
     final last = index + 1 == items.length;
+    final report = session == null && course == store.practiceCourse
+        ? ProgressReport(store, course) : null;
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
@@ -583,6 +607,13 @@ class _SessionState extends State<_Session> {
                 ),
                 gap,
                 LevelField(store, course, enabled: free),
+                if (report != null && (report.ready || report.passed || report.active != null))
+                  Text(report.passed
+                      ? 'Ready for ${report.next} practice. Open Statistics to move up.'
+                      : 'Your ${report.next} assessment is available in Statistics.',
+                      style: theme.textTheme.titleMedium)
+                else if (store.data['preferences']['adaptive:${course.id}'] != false)
+                  const Text('Difficulty adapts to your recent results. See Statistics for level recommendations.'),
                 gap,
                 SubjectPicker(store, enabled: free),
                 gap,
@@ -625,6 +656,10 @@ class _SessionState extends State<_Session> {
                               ...session!,
                               'study': 0,
                               'review': true,
+                              if (!show) 'hints': [
+                                ...?(session!['hints'] as List?),
+                                item['id'],
+                              ],
                             });
                             if (current && !show) hinted = true;
                           })
@@ -647,6 +682,8 @@ class _SessionState extends State<_Session> {
                       label: const Text('Previous exercise'),
                     ),
                   ),
+                if (item['taskLevel'] != null && item['taskLevel'] != session?['level'])
+                  Text('Stretch exercise · ${item["taskLevel"]}'),
                 if (item['subject'] case final String subject)
                   Text(
                     subject,
@@ -702,16 +739,13 @@ class _SessionState extends State<_Session> {
                       ),
                       OutlinedButton(
                         onPressed: free
-                            ? () => setState(() => hinted = true)
+                            ? () => help()
                             : null,
                         child: const Text('Hint'),
                       ),
                       TextButton(
                         onPressed: free
-                            ? () => setState(() {
-                                revealed = true;
-                                hinted = true;
-                              })
+                            ? () => help(solution: true)
                             : null,
                         child: const Text('Show solution'),
                       ),

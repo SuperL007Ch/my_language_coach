@@ -1,3 +1,4 @@
+import {assignment, levels, ratings, rubric} from './proficiency.js';
 import {createHash,randomUUID} from 'node:crypto';
 
 type Row = Record<string,unknown>;
@@ -228,17 +229,21 @@ export async function generate(body:Row, ask:Ask) {
   requireValid(Array.isArray(raw),'topics');
   const topics=raw.map(x=>field(x,160));
   const plan=subjectPlan(body.subjects,body.rotation);
+  const task=assignment(level,body);
   if(level==='A1' && d.id!=='en-de') return lesson(d,plan[0],ask);
   const result=await ask(teaching(d)+`
-Create five distinct exercises in varied situations at the supplied level.
+Create five distinct exercises in varied situations.
+${task.instructions}
 Use supplied grammar topics when appropriate, covering different skills before repeating. If none, choose common ${d.target} grammar skills. Never use a subject name as a grammar category.
 ${subjectRules}
 ${d.latin?'Adapt every subject to ancient Roman life, e.g. technology means aqueducts, roads or tools. Avoid modern terms.':''}
-${rules(d)}
+${task.passage ? rules(d).replace('one natural','natural').replace('sentence ONLY','text ONLY') : rules(d)}
 Return {"exercises":[...]} containing five such arrays.
 ${body.subjects===undefined?'':confirmSubjects}`,{topics,level,subjectPlan:plan,...specialism(plan,body.technicalField)});
   if(body.subjects!==undefined) checkedPlan(record(result),plan);
-  const exercises=validatePractice(result,d).map((x,i)=>({...x,subject:plan[i]}));
+  const exercises=validatePractice(result,d).map((x,i)=>({...x,subject:plan[i],taskLevel:task.plan[i],
+    instructions:task.passage && i===4 ? (d.id==='en-de'?'Translate this passage into Swiss Standard German.':d.instructions.replace('diesen Satz','diesen Text').replace('lateinischen Satz','lateinischen Text')) : x.instructions}));
+  if(task.passage) requireValid(/[.!?]\s+\S/u.test(exercises[4].question),'assessment passage');
   return {exercises};
 }
 
@@ -320,7 +325,9 @@ Stay on language learning. Respond as JSON {"reply":"..."} in under 120 words.`,
       {lemmaIds?:string[],verdict?:never};
   }
   requireValid(['grade','challenge','explain'].includes(String(mode)),'evaluation mode');
-  const feedback=await ask(teacher+`
+  const level=record(body.exercise).taskLevel ?? body.level;
+  const assess=typeof level==='string' && levels.includes(level) && stage!=='word' && mode!=='explain';
+  const feedback=await ask(teacher+(assess ? rubric+' Task level '+level+'.' : '')+`
 Assess the ${d.target} answer independently. The reference is one example only. Accept different word order, synonyms,
 polite variants and valid alternative constructions. Preserve meaning, negation, dates, register and technical details.
 For translation, judge against the ${d.source} source. Accept equivalent phrasing even if it avoids the suggested construction.
@@ -336,7 +343,7 @@ For every scored verdict (correct, style, partial, incorrect, objective) outside
     {exercise:item,answer,mode,answerTokens:tokens,reason:body.reason?field(body.reason,500):''});
   const result=validateFeedback(feedback);
   if(mode==='explain' || ['defective','uncertain'].includes(result.verdict)) return result;
-  return {...result,...vocabulary(body.account,record(feedback).wordCredit,tokens,d)};
+  return {...result,...(assess ? ratings(record(feedback).skills,result.verdict) : {}),...vocabulary(body.account,record(feedback).wordCredit,tokens,d)};
 }
 
 export async function similar(body:Row,ask:Ask) {

@@ -148,6 +148,8 @@ void main() {
         expect(find.text('Words in Write'), findsNothing);
         expect(s.practiceCourse, Course.germanLatin);
       }
+      await t.ensureVisible(find.text('All time'));
+      await t.pumpAndSettle();
       await t.tap(find.text('All time'));
       await t.pumpAndSettle();
       await t.tap(find.text('Last 7 days').last);

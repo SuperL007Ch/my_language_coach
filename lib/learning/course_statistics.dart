@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'course.dart';
+import 'topic_names.dart';
+import 'level_panel.dart';
 import 'history_detail.dart';
 import 'learning_store.dart';
 import 'practice_page.dart';
@@ -51,10 +53,12 @@ class CourseStatisticsState extends State<CourseStatistics> {
       final corrections = s.corrections
           .where(course.includes)
           .where(inRange)
+          .map(displayRecord)
           .toList();
       final attempts = s.attempts
           .where(course.includes)
           .where(inRange)
+          .map(displayRecord)
           .toList();
       final showWriting = course.original || s.corrections.any(course.includes);
       final words = corrections.fold<int>(
@@ -113,7 +117,19 @@ class CourseStatisticsState extends State<CourseStatistics> {
       return Scaffold(
         appBar: AppBar(
           title: const Text('Learning statistics'),
-          actions: [
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(14),
+          child: Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1050),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            CoursePicker(course, (value) => setState(() => course = value)),
+            const SizedBox(height: 12),
+            LevelPanel(s, course, widget.request, key: ValueKey((s.revision, course))),
+            const SizedBox(height: 20),
+            Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Activity', style: Theme.of(context).textTheme.headlineSmall),
             DropdownButton<String>(
               value: range,
               items: [
@@ -124,13 +140,8 @@ class CourseStatisticsState extends State<CourseStatistics> {
               ].map((x) => DropdownMenuItem(value: x, child: Text(x))).toList(),
               onChanged: (v) => setState(() => range = v!),
             ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            CoursePicker(course, (value) => setState(() => course = value)),
-            const SizedBox(height: 16),
+              ],
+            ),
             if (corrections.isEmpty && attempts.isEmpty)
               const Card(
                 child: Padding(
@@ -185,24 +196,25 @@ class CourseStatisticsState extends State<CourseStatistics> {
                 ],
               ),
             ),
-            const SizedBox(height: 20),
-            Text(
-              'Grammar categories',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            ...categories.map(
-              (category) => ListTile(
-                title: Text(category),
-                onTap: () => open(category, category: category),
-                subtitle: showWriting
-                    ? Text('${counts[category] ?? 0} observed mistake(s)')
-                    : null,
-                trailing: Text(
-                  'Attempts: ${attempts.where((a) => a['category'] == category).length}',
-                ),
-              ),
-            ),
-          ],
+            if (categories.isNotEmpty)
+              Card(child: ExpansionTile(
+                title: Text('Grammar topics · ${categories.length}'),
+                subtitle: const Text('Open a topic to review or repeat exercises.'),
+                children: [
+                  for (final category in categories.toList()..sort())
+                    ListTile(
+                      title: Text(category),
+                      onTap: () => open(category, category: category),
+                      subtitle: Text([
+                        if (showWriting) 'Write mistakes · ${counts[category] ?? 0}',
+                        'Practice attempts · ${attempts.where((a) => a["category"] == category).length}',
+                      ].join('   /   ')),
+                      trailing: const Icon(Icons.chevron_right),
+                    ),
+                ],
+              )),
+            ]),
+          )),
         ),
       );
     },
