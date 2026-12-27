@@ -27,7 +27,7 @@ Writing submitted for correction, exercise-generation context, and answers submi
 
 ## Installation
 
-The planned Linux x86_64 distribution is a self-contained AppImage, with a portable `.tar.gz` alternative for computers without AppImage/FUSE support. A release has not been published yet. When available, ordinary desktop users can follow [the Linux installation guide](docs/linux-installation.md); developers can use [the packaging instructions](docs/linux-packaging.md).
+The planned Linux x86_64 distribution is a self-contained AppImage, with a portable `.tar.gz` alternative for computers without AppImage/FUSE support. macOS Apple Silicon packaging is being prepared; no macOS release is available yet. See [installation](docs/installation.md), [Linux installation](docs/linux-installation.md), or [macOS installation status](docs/macos-installation.md).
 
 Quick start from the project directory:
 
@@ -42,6 +42,10 @@ The script builds the web frontend and TypeScript backend and starts the PC and 
 ## Linux distribution
 
 The packaging command is `bash scripts/build-release-linux.sh`. It bundles the production web app, Node.js runtime, SQLite backend, original teal icon, and licence notices. User state stays in `~/.config/my-language-coach/` across application upgrades. See [docs/linux-installation.md](docs/linux-installation.md) for the non-technical guide. The source currently has no pronunciation or eSpeak implementation; this is not included in the package.
+
+## macOS Apple Silicon preparation
+
+The source for a self-contained M1-or-newer package is in preparation. It has not been built or tested on macOS and is not ready for installation. Maintainers with an Apple Silicon Mac can review [macOS packaging](docs/macos-packaging.md); end users should wait for a signed and notarised DMG.
 
 ## Mobile access
 

@@ -54,12 +54,29 @@ const rootPage=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name=
 <title>Connect to German Learning Coach</title>
 <style>body{background:#f2faf8;color:#16322e;font:17px/1.5 system-ui;margin:10vh auto;max-width:23em;padding:22px}h1{font-size:27px}input,button{box-sizing:border-box;font:inherit;width:100%;padding:12px;border:1px solid #87aaa4;border-radius:12px;margin:6px 0 18px}button{background:#006b61;color:white}small{display:block;color:#42605a}</style>
 <h1>Connect to my Learning Coach</h1>
-<p>On your PC open Settings → Connected devices and choose Create code.</p>
+<p>On your PC open Language Coach at http://127.0.0.1:5173, then Settings → Connected devices → Create code.</p>
+<p><a href="/connection">Check an existing connection</a></p>
 <form action="/pair" method="post" autocomplete="off">
 <label>Device name<input name="name" required maxlength="40" placeholder="My iPhone"></label>
 <label>Eight-digit code<input name="code" inputmode="numeric" pattern="[0-9]{8}" required maxlength="8" autocomplete="one-time-code"></label>
 <button>Connect this device</button></form>
 <small>Only pair your own device. It can access your learning history and use your connected ChatGPT plan for up to 12 hours.</small></html>`;
+
+// A plain HTML check works even when the phone cannot start Flutter.
+// It never returns a credential, device identifier, account or learning data.
+function connectionPage(signedIn:boolean,paired:boolean,afterCode:boolean){
+  const title=!signedIn?'Sign in on the PC':paired?'Phone connected':'Session not confirmed';
+  const message=!signedIn?'Open Language Coach on the PC at http://127.0.0.1:5173 and sign in. Then check again here.':
+    paired?'This browser is connected. You can open Language Coach without another code.':
+    'The PC did not receive a valid session from this browser. Check again in this tab first. If the PC restarted or the session expired, pair again in this same tab.';
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Language Coach</title>
+${paired&&afterCode?'<meta http-equiv="refresh" content="1;url=/">':''}
+<style>body{background:#f2faf8;color:#16322e;font:18px/1.5 system-ui;margin:10vh auto;max-width:26em;padding:22px}h1{font-size:28px}a{display:block;color:#006b61;padding:12px 0}a:first-of-type{background:#006b61;color:white;border-radius:12px;text-align:center;text-decoration:none}</style>
+<main><strong>Language Coach</strong><h1>${title}</h1><p>${message}</p>
+${paired?'<a href="/">Open Language Coach</a>':'<a href="/connection">Check again</a><a href="/">Return to pairing</a>'}
+</main></html>`;
+}
 
 type Config={root:string; origin:string;login:string; account:()=>Promise<string|undefined>;
   api:(req:IncomingMessage,res:ServerResponse,remote:boolean)=>Promise<void>;desktop?:boolean;instanceSecret?:string};
@@ -93,7 +110,11 @@ export function webHandler(config:Config,remote:boolean){
         const form=new URLSearchParams(text);
         const token=sessions.pair(account,form.get('code')??'',form.get('name')??'');
         if(!token) return stop(403,'Invalid or expired code. Go back and request a new code on the PC.');
-        res.writeHead(303,{'set-cookie':cookie(token),location:'/'});res.end();return;
+        res.writeHead(303,{'set-cookie':cookie(token),location:'/connection?paired'});res.end();return;
+      }
+      if(remote && path==='/connection' && req.method==='GET'){
+        res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"});
+        res.end(connectionPage(!!account,!!session,req.url==='/connection?paired'));return;
       }
       if(remote && (!account || !session)){
         if(path==='/' && req.method==='GET'){

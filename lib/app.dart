@@ -267,7 +267,7 @@ class _SettingsPageState extends State<_SettingsPage> {
           ),
           _AboutLink(
             label: 'Source code',
-            url: 'https://github.com/SuperL007Ch/my_language_coach',
+            url: 'https://github.com/SuperL007Ch/my_language_coach/tree/v0.1.0-beta.1',
             icon: Icons.code,
           ),
           _AboutLink(

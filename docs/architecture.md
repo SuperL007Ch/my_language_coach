@@ -8,6 +8,7 @@
 - **Browser IndexedDB:** supports local legacy records and migration/recovery from the original browser profile. It is not cross-device synchronisation by itself.
 - **Optional Tailscale Serve:** exposes the private web listener to an authenticated tailnet over HTTPS. Application pairing creates revocable device sessions. OAuth callback and host credentials remain local to the PC.
 - **Linux desktop package:** bundles the production Flutter Web output, compiled TypeScript files, and a pinned Node.js runtime. Its launcher owns loopback ports 1455 and 5173, uses a per-user single-instance lock, and keeps writable data in the existing user configuration directory.
+- **macOS Apple Silicon package (in preparation):** the source launcher follows the same loopback Node/Flutter architecture, plans to place writable data in `~/Library/Application Support/Language Coach`, and leaves Tailscale optional. This target has not yet been built or verified on macOS.
 
 ## Request and data flow
 

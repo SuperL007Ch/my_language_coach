@@ -30,7 +30,7 @@
     screen, and it is up to the app to keep its own content out of the way,
     which is what `SafeArea` is for.
   -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -45,6 +45,56 @@
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
+  <div id="coach-start" role="status" style="position:fixed;inset:0;z-index:2147483647;overflow:auto;background:#f2faf8;color:#16322e;font:18px/1.5 system-ui">
+    <div style="max-width:26em;margin:12vh auto;padding:24px">
+      <strong>Language Coach</strong>
+      <p id="coach-message">Opening your coach…</p>
+      <noscript>JavaScript is required to open the exercises.</noscript>
+      <div id="coach-recovery" hidden>
+        <a href="./" style="display:inline-block;padding:12px;color:#006b61">Try again</a>
+        <a id="coach-check" href="/connection" hidden style="padding:12px;color:#006b61">Check connection</a>
+      </div>
+    </div>
+  </div>
+  <script>
+    (() => {
+      const panel = document.getElementById('coach-start');
+      const message = document.getElementById('coach-message');
+      const recovery = document.getElementById('coach-recovery');
+      const check = document.getElementById('coach-check');
+      const remote = location.protocol === 'https:';
+      check.hidden = !remote;
+      let failed = false;
+      function fail(text) {
+        if (failed || !panel.isConnected) return;
+        failed = true;
+        message.textContent = text;
+        recovery.hidden = false;
+      }
+      function onError(event) {
+        if (event.target instanceof HTMLScriptElement) {
+          fail('An application file failed to load. Check the connection and retry.');
+        } else if (event instanceof ErrorEvent) {
+          fail('The browser encountered an error while starting the app. Try again.');
+        }
+      }
+      const timer = setTimeout(() => fail('The app is taking longer than expected. You can wait or retry.'), 20000);
+      window.addEventListener('error', onError, true);
+      window.addEventListener('flutter-first-frame', () => {
+        clearTimeout(timer);
+        window.removeEventListener('error', onError, true);
+        panel.remove();
+      }, {once:true});
+      if (remote) {
+        fetch('/version.json', {credentials:'same-origin', cache:'no-store'}).then(response => {
+          if (failed || !panel.isConnected) return;
+          if (response.status === 401) fail('This tab has no active session. Check the connection.');
+          else if (response.status === 403) fail('Private access denied. Check the Tailscale account.');
+          else if (response.ok) message.textContent = 'Connected to your PC. Loading the exercises…';
+        }).catch(() => fail('Cannot reach the PC. Check Tailscale and the private server.'));
+      }
+    })();
+  </script>
   <script>
     window.legacyCoach = (() => {
       let dbPromise;

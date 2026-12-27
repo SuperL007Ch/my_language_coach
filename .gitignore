@@ -52,6 +52,8 @@ siwc-credentials.json
 .packaging-cache/
 .packaging-work/
 /release/
+*.icns
+*.app/
 .vscode/settings.json
 .vscode/launch.json
 .vscode/tasks.json

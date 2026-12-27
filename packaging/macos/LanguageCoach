@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+app_contents=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+resources="$app_contents/Resources/language-coach"
+node="$resources/runtime/bin/node"
+launcher="$resources/launcher.mjs"
+if [ ! -x "$node" ] || [ ! -r "$launcher" ]; then
+  /usr/bin/osascript -e 'display alert "Language Coach could not start" message "A required application file is missing. Reinstall Language Coach from a fresh download." as critical' >/dev/null 2>&1 || true
+  exit 1
+fi
+exec "$node" "$launcher" "$resources"

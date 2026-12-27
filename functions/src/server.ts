@@ -681,7 +681,12 @@ export function startDesktop(){
   const shutdown=()=>{
     if(stopping)return;
     stopping=true;
-    for(const server of servers) if(server.listening) server.close();
+    for(const server of servers) if(server.listening){
+      server.close();
+      // The quit response has already finished before this runs. Close any
+      // idle keep-alive sockets too, so the desktop launcher can exit cleanly.
+      server.closeAllConnections();
+    }
     if(process.connected)process.disconnect();
   };
   desktopShutdown=shutdown;

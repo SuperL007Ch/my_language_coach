@@ -18,7 +18,7 @@ export COACH_BACKEND_PORT=1455
 export COACH_ALLOWED_ORIGINS=http://127.0.0.1:5173
 if [[ "${1:-}" != --skip-build ]]; then
   (cd functions && npm run build)
-  flutter build web
+  flutter build web --no-web-resources-cdn
 fi
 test -s build/web/coach.js && test -s functions/dist/devices.js || { echo 'Build missing. Run without --skip-build.' >&2; exit 1; }
 exec node functions/dist/server.js --private

@@ -52,15 +52,29 @@ test('remote listener requires identity, origin, session and approved route',asy
   const form=new URLSearchParams({code:sessions.issue('a').code,name:'phone'});
   const response=await fetch(url+'/pair',{method:'POST',headers,body:form,redirect:'manual'});
   assert.equal(response.status,303);
+  const next=response.headers.get('location');
+  assert.equal(next,'/connection?paired');
+  const get=(path:string,h=headers)=>fetch(url+path,{headers:h});
+  assert.equal((await get('/connection',{...headers,'tailscale-user-login':'guest'})).status,403);
+  const missing=await (await get(next!)).text();
+  assert.match(missing,/Session not confirmed/);
+  assert.doesNotMatch(missing,/http-equiv="refresh"/);
+  assert.equal((await get('/version.json')).status,401);
   const raw=response.headers.get('set-cookie')!;
   assert.match(raw,/Secure; HttpOnly; SameSite=Strict/);
   headers.cookie=raw.split(';')[0];
+  const confirmed=await (await get(next!)).text();
+  assert.match(confirmed,/Phone connected/);
+  assert.match(confirmed,/http-equiv="refresh"/);
+  assert.ok(!confirmed.includes(raw.split(';')[0]));
+  assert.doesNotMatch(await (await get('/connection')).text(),/http-equiv="refresh"/);
   assert.equal((await post('/coach-api/history')).status,200);
   assert.equal((await post('/coach-api/history',{...headers,origin:'https://other.invalid'})).status,403);
   for(const path of ['/auth/start','/devices/code','/models/preferred','/auth/callback','/devices/list']){
     assert.equal((await post('/coach-api'+path)).status,403);
   }
   assert.equal((await post('/coach-api/auth/logout')).status,200);
+  assert.match(await (await get('/connection')).text(),/Session not confirmed/);
   assert.equal((await post('/coach-api/history')).status,401);
 });
 
